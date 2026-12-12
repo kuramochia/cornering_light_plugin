@@ -151,7 +151,8 @@ ctest --test-dir build -C Release --output-on-failure
 
 `main` が更新されると（PR のマージを含む）、GitHub Actions が Windows x64 の Release ビルドを実行します。
 DLL と INI は、実行結果の **Artifacts** にある `cornering-light-plugin-windows-x64` からダウンロードできます。
-DLL のファイルバージョンは `CMakeLists.txt` の `project(... VERSION ...)` で設定し、Windows のファイルのプロパティの「詳細」で確認できます。
+DLL のファイルバージョンと製品バージョンは `CMakeLists.txt` の `project(... VERSION ...)` で設定します。
+製品名、バージョン、著作権、説明は Windows のファイルのプロパティの「詳細」で確認できます。
 
 展開済みの SDK を使う場合は、構成時に `-DSCS_SDK_ROOT="C:\path\to\scs_sdk_1_17"` を追加します。
 指定先は `include\scssdk_telemetry.h` を含む SDK のルートです。既存のビルドで自動取得に切り替えるには
