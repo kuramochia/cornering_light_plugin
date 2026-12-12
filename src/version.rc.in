@@ -9,7 +9,7 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "ETS2 cornering light plugin\0"
+            VALUE "FileDescription", "Cornering light plugin\0"
             VALUE "FileVersion", "@PROJECT_VERSION@\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 kuramochia\0"
             VALUE "ProductName", "Cornering Light Plugin\0"
