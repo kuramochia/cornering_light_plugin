@@ -1,0 +1,29 @@
+name: Build Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure Windows x64 build
+        run: cmake -S . -B build -A x64 -DBUILD_SHARED_LIBS=OFF
+
+      - name: Build Release
+        run: cmake --build build --config Release --target cornering_light_plugin
+
+      - name: Upload DLL and INI
+        uses: actions/upload-artifact@v4
+        with:
+          name: cornering-light-plugin-windows-x64
+          path: |
+            build\Release\cornering_light_plugin.dll
+            build\Release\cornering_light_plugin.ini
+          if-no-files-found: error

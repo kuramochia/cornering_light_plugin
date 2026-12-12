@@ -1,0 +1,169 @@
+# ETS2 コーナリングライトプラグイン
+Euro Truck Simulator 2 で、所定の条件を満たすとウィンカーを出した側の路面を連続して照らすプラグインです。
+
+**利用には `cornering_light_plugin.dll` と、対応するコーナリングライト MOD の両方が必要です。** 
+DLL は点灯を制御し、MOD は左右の照射用ロケーターとライト定義を提供します。DLL を入れるだけでは、既存のトラックやアクセサリーにライトは追加されません。
+
+> [!IMPORTANT]
+> + AI を利用してコーディングしています。
+> + 当 Plugin 以外の Plugin との組み合わせた場合の動作は保証できません。
+> + 対応していないゲームバージョンでの動作は保証できません。
+> + 対応環境でも、本プラグインの利用に伴う不具合が発生した場合、修正やサポートは保証できません。
+
+## 対応環境と導入
+
+現時点での対象ゲームは **Windows x64 版 ETS2 1.62.3.3 の対応ビルド**です。
+
+プラグインはゲーム実行ファイルの SHA-256、PE 情報、フック対象のバイト列を照合し、一致しないビルドではライトを制御しません。
+ゲームのバージョン表記が同じでも、実行ファイルが異なる場合は対象外です。
+
+1. ETS2 を終了します。別の DLL として入れた旧版が残っている場合は、プラグインフォルダーの外へ移します。
+2. `cornering_light_plugin.dll` と [cornering_light_plugin.ini](cornering_light_plugin.ini) を 
+   ETS2 のインストール先の `bin\win_x64\plugins` に置きます。設定済みの INI は上書きしないでください。
+3. ETS2 を起動し、コーナリングライト対応 MOD を MOD マネージャーで有効にして、そのアクセサリーをトラックに装着します。
+   同じアクセサリー定義を上書きする別の MOD との併用は避けてください。
+4. 暗所で停車し、車両の電源と連動させるライトをオンにして、左右のウィンカーを操作します。
+   橙色のウィンカーが消える位相でも照射が続き、ウィンカーを解除するかハザードを入れると消灯します。
+
+取り外す場合はアクセサリーを外して MOD を無効にし、ETS2 を終了してから DLL を取り除きます。
+ゲーム実行中に DLL を交換・削除しないでください。
+
+## 点灯条件と Telemetry SDK
+
+点灯条件の判定には SCS Telemetry SDK が公開している情報を利用します。
+以下の条件をすべて満たした側だけ、コーナリングライトが点灯します。
+
+| 条件 | Telemetry SDK のチャンネル |
+|---|---|
+| 車両の電源がオン（ACC） | `truck.electric.enabled` |
+| ハザードがオフ | `truck.hazard.warning` |
+| 対応する側のウィンカーが作動中 | `truck.lblinker` または `truck.rblinker` |
+| INI で選んだ車両ライトが点灯中 | `mode=0`: `truck.light.beam.low` または `truck.light.beam.high`。`mode=1`: `truck.light.parking` |
+
+ウィンカーは出している状態（レバーの On/Off と同じ）で判定します。
+そのためコーナリングライトは点滅しません。一時停止中や、点灯判定に必要なテレメトリを取得できない場合は、プラグインからの点灯要求を解除します。
+
+SDK 自体は個別のライトをオン・オフしません。
+プラグインがゲーム内の点灯判定に介入し、MOD の識別条件を満たし、かつ運転中の自車のライトと照合できたものだけを切り替えます。
+照合できないライトにはゲーム本来の判定を返します。
+
+内部処理の流れは [コーナリングライトプラグインの仕組み](HOW_IT_WORKS.md) を参照してください。
+
+## 対応 MOD の作り方
+
+プラグインは車種名やアクセサリー名を判定に使わないため、他の車種でも下記の仕様を満たすコーナリングライト MOD を作れるはずです。
+
+### 左右のライトを定義する
+
+MOD の `unit\hookup\vehicle\flare\cornerlight.sii` に `flare_vehicle` を左右 1 つずつ定義します。
+プラグインが識別に使うのは **`light_type` と `state_change_duration` の組み合わせ**です。
+
+| 側 | Hookup 名の例 | `light_type` | `state_change_duration` |
+|---|---|---|---|
+| 左 | `flare.cornlight.left` | `police_hooter` | `0.1273719` |
+| 右 | `flare.cornlight.right` | `police_hooter` | `0.1273723` |
+
+`police_hooter` は通常のヘッドライトやウィンカーとは別の点灯系統です。
+`state_change_duration` はここでは左右の識別にも使うため、丸めたり左右を入れ替えたりしないでください。
+
+Hookup、Part、Variant、Look 等は DLL の識別には使いませんが、ロケーターの Hookup 名は MOD 内の SII 定義と一致させる必要があります。
+
+次は左側の定義例です。右側は同じ `SiiNunit` ブロックの中に同じ `flare_vehicle` 定義を追加し、
+名前を `flare.cornlight.right`、`state_change_duration` を `0.1273723` に変更します。
+
+```text
+SiiNunit
+{
+    flare_vehicle: flare.cornlight.left
+    {
+        # コーナリングライト判定その１：police_hooter にして、通常では点灯しないフレアに
+        light_type: police_hooter
+        type: spot
+        setup: candela_hue_saturation
+        diffuse_color: (300, 0, 0)
+        specular_color: (300, 0, 0)
+        range: 50
+        forward_distance: false
+        inner_angle: 45
+        outer_angle: 110
+        fade_distance: 100
+        fade_span: 30
+        # コーナリングライト判定その２：state_change_duration で左右のフレア判定。0.1273719 が左。0.1273723 が右。
+        state_change_duration: 0.1273719
+    }
+}
+```
+
+### アクセサリーにロケーターを付ける
+
+1. SCS Blender Tools でアクセサリーの SCS Root Object の下に左右の Model Locator を配置します。
+   照らしたい路面に向け、それぞれ `flare_vehicle : flare.cornlight.left` と `flare_vehicle : flare.cornlight.right` を Hookup に指定します。
+2. ロケーターの Part を、アクセサリーが使用する Variant に含めます。プラグインは実行時に Part の表示を変更しません。
+3. モデルを書き出し、[SCS Conversion Tools](https://modding.scssoft.com/wiki/Documentation/Tools/Conversion_Tools)
+   で変換します。MOD には、変換済みモデル、対象車種のアクセサリー定義、左右の Hookup を定義した SII を含めます。
+   `unit` とアクセサリー定義の `def` は、MOD パッケージのルートから参照できるように配置します。
+
+## INI 設定
+
+`cornering_light_plugin.ini` は **DLL と同じフォルダー**に置きます。
+`[lighting]` セクションの各項目には数値の `0` または `1` を指定します。
+
+```ini
+[lighting]
+mode=0
+logging=1
+```
+
+| 項目 | `0` | `1` |
+|---|---|---|
+| `mode` | ロービームまたはハイビームに連動。車幅灯だけでは点灯しません。 | スモールライト（車幅灯）に連動。ロービーム・ハイビームの状態は判定しません。 |
+| `logging` | プラグインのエラーのみを `game.log.txt` に出力します。 | エラー、起動、テレメトリ、点灯判定など、プラグインのすべてのログを `game.log.txt` に出力します。 |
+
+INI は **ETS2 起動時のプラグイン初期化で一度だけ**読み込み、そのプロセス内では設定を保持します。
+変更を反映するには ETS2 を再起動してください。ファイルや項目がない場合、または `0` / `1` 以外の
+整数を指定した場合は、その項目の初期値（`mode=0`、`logging=1`）を使います。
+
+`logging` は ETS2 本体や他のプラグインのログには影響しません。
+プラグインのログは `game.log.txt` の `[cornering-light]` で検索できます。
+`player vehicle cornering light control active` は制御開始、`state=` は SDK の入力と点灯要求、
+`lamp decision` の `effective` はゲームに返した点灯判定です。
+
+## 参照とライセンス
+
+本プロジェクトのコードは [MIT ライセンス](LICENSE) で提供します。
+
+第三者のライセンスと著作権表示は [licenses](licenses) を参照してください。
+
+## ビルド
+
+Windows 上で Visual Studio の C++ x64 ツール、CMake 3.21 以上（使用する Visual Studio に対応した版）、
+Git を用意します。CMake は初回の構成時に [公式 SCS Telemetry SDK 1.17](https://download.eurotrucksimulator2.com/scs_sdk_1_17.zip)
+を自動取得し、SHA-256 を検証して展開します。MinHook も取得して DLL に静的リンクします。
+
+プロジェクトのルートから以下を実行します。
+
+```powershell
+cmake -S . -B build -A x64 -DBUILD_SHARED_LIBS=OFF
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+`main` が更新されると（PR のマージを含む）、GitHub Actions が Windows x64 の Release ビルドを実行します。
+DLL と INI は、実行結果の **Artifacts** にある `cornering-light-plugin-windows-x64` からダウンロードできます。
+DLL のファイルバージョンは `CMakeLists.txt` の `project(... VERSION ...)` で設定し、Windows のファイルのプロパティの「詳細」で確認できます。
+
+展開済みの SDK を使う場合は、構成時に `-DSCS_SDK_ROOT="C:\path\to\scs_sdk_1_17"` を追加します。
+指定先は `include\scssdk_telemetry.h` を含む SDK のルートです。既存のビルドで自動取得に切り替えるには
+`-DSCS_SDK_ROOT=` を指定して再構成します。
+
+### 対応ビルドの追加
+
+`src\game_builds.h` の `profiles` に、ゲーム ID（ETS2 は `eut2`、ATS は `ats`）、
+実行ファイルの SHA-256、PE タイムスタンプとイメージサイズ、両フックの RVA と検証用命令列、
+フレアと車両の内部オフセット、およびライト種別マスクをビルド単位で登録します。
+起動時にゲーム ID と SHA-256 で選択し、PE 情報と両方の命令列も一致した場合だけフックします。
+これらの値は公開 SDK の ABI ではないため、追加する各ビルドで個別に調査・検証してください。
+プロファイルを追加できることは、未登録の ETS2 バージョンや ATS の動作を保証するものではありません。
+
+`build\Release` に `cornering_light_plugin.dll` と `cornering_light_plugin.ini` が生成されます。
+MOD はこのビルドでは生成されません。別途作成または入手し、DLL と併せて導入します。
