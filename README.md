@@ -6,9 +6,10 @@ DLL は点灯を制御し、MOD は左右の照射用ロケーターとライト
 
 > [!IMPORTANT]
 > + AI を利用してコーディングしています。
-> + 当 Plugin 以外の Plugin との組み合わせた場合の動作は保証できません。
-> + 対応していないゲームバージョンでの動作は保証できません。
+> + 当 Plugin と他の Plugin を組み合わせた場合の動作可否は不明です。保証できません。
+> + 対応していないゲームバージョンでは動作しません。
 > + 対応環境でも、本プラグインの利用に伴う不具合が発生した場合、修正やサポートは保証できません。
+> + ゲーム内部の固定アドレスや構造体オフセットを使っています。危険な実装であると認識し、リスクを許容できる方のみご利用ください。
 
 ## 対応環境と導入
 
@@ -74,23 +75,23 @@ Hookup、Part、Variant、Look 等は DLL の識別には使いませんが、�
 ```text
 SiiNunit
 {
-    flare_vehicle: flare.cornlight.left
-    {
-        # コーナリングライト判定その１：police_hooter にして、通常では点灯しないフレアに
-        light_type: police_hooter
-        type: spot
-        setup: candela_hue_saturation
-        diffuse_color: (300, 0, 0)
-        specular_color: (300, 0, 0)
-        range: 50
-        forward_distance: false
-        inner_angle: 45
-        outer_angle: 110
-        fade_distance: 100
-        fade_span: 30
+   flare_vehicle: flare.cornlight.left
+   {
+      # コーナリングライト判定その１：police_hooter にして、通常では点灯しないフレアに
+      light_type: police_hooter
+      type: spot
+      setup: candela_hue_saturation
+      diffuse_color: (600, 0, 0)
+      specular_color: (600, 0, 0)
+      range: 50
+      forward_distance: false
+      inner_angle: 90
+      outer_angle: 150
+      fade_distance: 100
+      fade_span: 30
         # コーナリングライト判定その２：state_change_duration で左右のフレア判定。0.1273719 が左。0.1273723 が右。
-        state_change_duration: 0.1273719
-    }
+      state_change_duration: 0.1273719
+   }
 }
 ```
 
