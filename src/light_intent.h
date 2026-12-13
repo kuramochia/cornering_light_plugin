@@ -24,20 +24,29 @@ struct SteeringSettings {
 
 struct Inputs {
     // 未通知や値なしは false ではなく nullopt として区別する。
-    std::optional<bool> electric, left, right, hazard, low_beam, high_beam, parking;
+    std::optional<bool> electric, left, right, hazard, low_beam, high_beam, parking, reverse;
     std::optional<float> speed, steering;
+
+    constexpr bool has_light_inputs(Mode mode) const
+    {
+        return mode == Mode::parking ? parking.has_value() : low_beam.has_value() && high_beam.has_value();
+    }
+
+    constexpr bool lights_on(Mode mode) const
+    {
+        return has_light_inputs(mode)
+            && (mode == Mode::parking ? *parking : *low_beam || *high_beam);
+    }
 
     constexpr bool complete(Mode mode) const
     {
         // 選択中のモードで使用しないライトの入力は必須にしない。
-        return electric && left && right && hazard
-            && (mode == Mode::parking ? parking.has_value() : low_beam && high_beam);
+        return electric && left && right && hazard && has_light_inputs(mode);
     }
 
     constexpr bool allows_lighting(Mode mode) const
     {
-        return complete(mode) && *electric && !*hazard
-            && (mode == Mode::parking ? *parking : *low_beam || *high_beam);
+        return complete(mode) && *electric && !*hazard && lights_on(mode);
     }
 
     bool has_steering_inputs() const
@@ -62,6 +71,7 @@ constexpr Channel channels[] = {
     {SCS_TELEMETRY_TRUCK_CHANNEL_light_low_beam, &Inputs::low_beam},
     {SCS_TELEMETRY_TRUCK_CHANNEL_light_high_beam, &Inputs::high_beam},
     {SCS_TELEMETRY_TRUCK_CHANNEL_light_parking, &Inputs::parking},
+    {SCS_TELEMETRY_TRUCK_CHANNEL_light_reverse, &Inputs::reverse},
 };
 
 struct FloatChannel {

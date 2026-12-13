@@ -112,6 +112,51 @@ int main()
     diagnostics.publish(log, headlights_frame());
     expect("waiting", false, false);
 
+    unsigned reverse_steering_state = 0;
+    const auto reverse_frame = [&](bool enabled, bool driving = true, Mode mode = Mode::headlights) {
+        return telemetry::finish_frame(driving, inputs, Mode::headlights, {}, reverse_steering_state, enabled, mode);
+    };
+    inputs = {.hazard = true, .low_beam = true, .high_beam = false, .reverse = true};
+    auto reversing = reverse_frame(true);
+    require(reversing.requested() == (light_intent::left | light_intent::right),
+        "reverse light did not activate both sides with hazards on and low beams on");
+    diagnostics.publish(log, reversing);
+    expect("active", true, true);
+    require(log_lines.back().find("reverse=on reverse.enabled=on") != std::string::npos,
+        "reverse light state was not reported");
+    inputs = {.hazard = true, .low_beam = false, .high_beam = true, .reverse = true};
+    require(reverse_frame(true).requested() == (light_intent::left | light_intent::right),
+        "high beams did not activate reverse lighting");
+    inputs = {.hazard = true, .low_beam = false, .high_beam = false, .parking = true, .reverse = true};
+    require(reverse_frame(true).requested() == 0, "parking lights activated reverse in headlights mode");
+    inputs = {.hazard = true, .low_beam = true, .reverse = true};
+    diagnostics.publish(log, reverse_frame(true));
+    expect("waiting", false, false);
+    inputs = {.hazard = true, .low_beam = true, .high_beam = false, .reverse = true};
+    require(reverse_frame(false).requested() == 0, "disabled reverse activation turned lights on");
+    inputs = {.low_beam = true, .high_beam = false, .reverse = true};
+    require(reverse_frame(true, false).requested() == 0, "reverse activation remained on while paused");
+    inputs = {.hazard = true, .parking = true, .reverse = true};
+    require(reverse_frame(true, true, Mode::parking).requested() == (light_intent::left | light_intent::right),
+        "parking lights did not activate reverse independently of indicator mode");
+    inputs = {.hazard = true, .low_beam = true, .high_beam = false, .parking = false, .reverse = true};
+    require(reverse_frame(true, true, Mode::parking).requested() == 0,
+        "headlights activated reverse in parking mode");
+    inputs = {.hazard = true, .low_beam = true, .high_beam = false, .reverse = true};
+    require(reverse_frame(true, true, Mode::parking).requested() == 0, "missing parking input activated reverse");
+    inputs = left_on_low;
+    inputs.parking = false;
+    inputs.reverse = true;
+    require(reverse_frame(true, true, Mode::parking).requested() == light_intent::left,
+        "reverse mode suppressed an independent indicator request");
+    inputs = left_on_low;
+    inputs.reverse = false;
+    require(reverse_frame(true).requested() == light_intent::left, "reverse off suppressed the indicator");
+    inputs = left_on_low;
+    require(reverse_frame(true).requested() == light_intent::left, "missing reverse input suppressed the indicator");
+    inputs = {};
+    require(reverse_frame(true).requested() == 0, "missing reverse input reused the previous frame");
+
     inputs = {.electric = true, .left = true, .right = false, .hazard = false, .low_beam = {}, .high_beam = {},
         .parking = true};
     diagnostics.publish(log, telemetry::finish_frame(true, inputs, Mode::parking));

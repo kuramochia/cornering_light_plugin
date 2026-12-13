@@ -71,6 +71,8 @@ telemetry::Diagnostics diagnostics;
 unsigned char module_anchor;
 light_intent::Mode light_mode = light_intent::Mode::headlights;
 light_intent::SteeringSettings steering_settings;
+bool reverse_enabled = false;
+light_intent::Mode reverse_mode = light_intent::Mode::headlights;
 
 SCSAPI_VOID log_message(scs_log_type_t type, scs_string_t message)
 {
@@ -103,9 +105,17 @@ void load_settings()
     const auto& settings = config::at_startup(plugin_ini_path());
     light_mode = settings.mode;
     steering_settings = settings.steering;
+    reverse_enabled = settings.reverse_enabled;
+    reverse_mode = settings.reverse_mode;
     log_all = settings.logging;
     if (settings.invalid_logging) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] logging value; using logging=1");
+    }
+    if (settings.invalid_reverse_enabled) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [reverse] enabled; using enabled=0");
+    }
+    if (settings.invalid_reverse_mode) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [reverse] mode; using [lighting] mode");
     }
     if (settings.invalid_steering_enabled) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [steering] enabled; using enabled=0");
@@ -323,7 +333,7 @@ SCSAPI_VOID on_event(scs_event_t event, const void*, scs_context_t)
         if (event == SCS_TELEMETRY_EVENT_frame_end) {
             // フレームの入力を確定してクリアし、その時点の自車参照と点灯要求を組にする。
             snapshot = telemetry::finish_frame(driving, lighting.frame, light_mode, steering_settings,
-                lighting.steering_state);
+                lighting.steering_state, reverse_enabled, reverse_mode);
             lighting.command = driving ? player_light_control::Command{lighting.player_vehicle,
                 snapshot.requested()} : player_light_control::Command{};
         } else {
@@ -537,6 +547,9 @@ SCSAPI_RESULT scs_telemetry_init(scs_u32_t version, const scs_telemetry_init_par
 
     std::size_t channels_registered = 0;
     for (const auto& channel : light_intent::channels) {
+        if (channel.field == &light_intent::Inputs::reverse && !reverse_enabled) {
+            continue;
+        }
         if (api.register_for_channel(channel.name, SCS_U32_NIL, SCS_VALUE_TYPE_bool, flags, on_input,
                 &(lighting.frame.*channel.field)) != SCS_RESULT_ok) {
             char message[160];

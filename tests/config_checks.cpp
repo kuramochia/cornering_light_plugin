@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <optional>
+#include <string_view>
 
 namespace {
 
@@ -48,6 +49,10 @@ bool verify_startup_settings(const std::filesystem::path& path)
         std::fputs("missing steering mode did not inherit lighting mode\n", stderr);
         return false;
     }
+    if (config::at_startup(path).reverse_mode != Mode::parking || config::at_startup(path).invalid_reverse_mode) {
+        std::fputs("missing reverse mode did not inherit lighting mode\n", stderr);
+        return false;
+    }
     if (!write_config(path, 0, 0) || !matches(config::read_ini(path), Status::loaded, Mode::headlights, false)
         || !matches(config::at_startup(path), Status::loaded, Mode::parking, true)) {
         std::fputs("editing the file changed the startup settings, or the edited file was not readable\n", stderr);
@@ -58,6 +63,10 @@ bool verify_startup_settings(const std::filesystem::path& path)
         return false;
     }
     const auto defaults = config::read_ini(path);
+    if (defaults.reverse_enabled || defaults.invalid_reverse_enabled) {
+        std::fputs("missing reverse setting did not default to disabled\n", stderr);
+        return false;
+    }
     if (defaults.steering.enabled || defaults.steering.max_speed_kmh != 40
         || defaults.steering.on_percent != 15 || defaults.steering.off_percent != 5
         || defaults.invalid_steering_enabled || defaults.invalid_steering_speed || defaults.invalid_steering_angles) {
@@ -104,6 +113,19 @@ bool verify_startup_settings(const std::filesystem::path& path)
         std::fputs("malformed steering settings were not rejected\n", stderr);
         return false;
     }
+    for (const auto* value : {"0", "1", "2", "-1", "bad"}) {
+        {
+            std::ofstream file(path);
+            file << "[reverse]\nenabled=" << value << '\n';
+        }
+        const auto reverse = config::read_ini(path);
+        const std::string_view input(value);
+        if (reverse.reverse_enabled != (input == "1")
+            || reverse.invalid_reverse_enabled != (input != "0" && input != "1")) {
+            std::fputs("reverse enabled setting was not validated correctly\n", stderr);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -119,6 +141,27 @@ bool verify_steering_mode(const std::filesystem::path& path, int lighting_mode, 
     if (!matches(settings, config::Status::loaded, expected_lighting) || settings.steering.mode != expected
         || settings.invalid_steering_mode != invalid) {
         std::fputs("incorrect steering mode or unexpected change to lighting mode\n", stderr);
+        return false;
+    }
+    return true;
+}
+
+bool verify_reverse_mode(const std::filesystem::path& path, int lighting_mode, const char* reverse_mode,
+    light_intent::Mode expected, bool invalid = false)
+{
+    {
+        std::ofstream file(path);
+        file << "[lighting]\nmode=" << lighting_mode << "\n[reverse]\nenabled=1\nmode=" << reverse_mode << '\n';
+        if (!file) {
+            std::fputs("could not write reverse mode test INI\n", stderr);
+            return false;
+        }
+    }
+    const auto settings = config::read_ini(path);
+    const auto expected_lighting = lighting_mode == 1 ? light_intent::Mode::parking : light_intent::Mode::headlights;
+    if (!matches(settings, config::Status::loaded, expected_lighting) || !settings.reverse_enabled
+        || settings.reverse_mode != expected || settings.invalid_reverse_mode != invalid) {
+        std::fputs("incorrect reverse mode or unexpected change to lighting mode\n", stderr);
         return false;
     }
     return true;
@@ -144,7 +187,11 @@ int wmain(int argc, wchar_t** argv)
         && verify_steering_mode(file_name, 0, "1", Mode::parking)
         && verify_steering_mode(file_name, 1, "0", Mode::headlights)
         && verify_steering_mode(file_name, 1, "2", Mode::parking, true)
-        && verify_steering_mode(file_name, 1, "bad", Mode::parking, true);
+        && verify_steering_mode(file_name, 1, "bad", Mode::parking, true)
+        && verify_reverse_mode(file_name, 0, "1", Mode::parking)
+        && verify_reverse_mode(file_name, 1, "0", Mode::headlights)
+        && verify_reverse_mode(file_name, 1, "2", Mode::parking, true)
+        && verify_reverse_mode(file_name, 0, "bad", Mode::headlights, true);
     if (!DeleteFileW(file_name)) {
         std::fputs("could not clean up the temporary INI file\n", stderr);
         return EXIT_FAILURE;
