@@ -21,7 +21,8 @@ Snapshot finish_frame(bool driving, light_intent::Inputs& frame, light_intent::M
 }
 
 Snapshot finish_frame(bool driving, light_intent::Inputs& frame, light_intent::Mode mode,
-    const light_intent::SteeringSettings& settings, unsigned& steering_state)
+    const light_intent::SteeringSettings& settings, unsigned& steering_state, bool reverse_enabled,
+    light_intent::Mode reverse_mode)
 {
     const auto inputs = std::exchange(frame, {});
     steering_state = driving ? light_intent::steering_requested(inputs, settings, steering_state) : 0;
@@ -29,7 +30,8 @@ Snapshot finish_frame(bool driving, light_intent::Inputs& frame, light_intent::M
     if (driving && settings.enabled) {
         steering_ready = inputs.complete(settings.mode) && inputs.has_steering_inputs();
     }
-    return {driving, driving ? inputs : light_intent::Inputs{}, mode, steering_state, steering_ready};
+    return {driving, driving ? inputs : light_intent::Inputs{}, mode, steering_state, steering_ready,
+        reverse_enabled, reverse_mode};
 }
 
 void Diagnostics::publish(scs_log_t log, const Snapshot& snapshot)
@@ -43,7 +45,8 @@ void Diagnostics::publish(scs_log_t log, const Snapshot& snapshot)
     }
     last_logged_ = summary;
     const auto& in = snapshot.inputs;
-    const bool ready = in.complete(snapshot.mode) || snapshot.steering_ready.value_or(false);
+    const bool ready = in.complete(snapshot.mode) || snapshot.steering_ready.value_or(false)
+        || (snapshot.reverse_enabled && in.reverse.has_value() && in.has_light_inputs(snapshot.reverse_mode));
     const char* steering_status = !snapshot.driving ? "paused"
         : !snapshot.steering_ready.has_value() ? "disabled" : *snapshot.steering_ready ? "ready" : "waiting";
     const unsigned requested = snapshot.requested();
@@ -51,11 +54,11 @@ void Diagnostics::publish(scs_log_t log, const Snapshot& snapshot)
     char message[320];
     std::snprintf(message, sizeof(message),
         "[cornering-light] state=%s electric=%s left=%s right=%s hazard=%s low_beam=%s high_beam=%s parking=%s "
-        "steering=%s steering.left=%s steering.right=%s "
+        "reverse=%s reverse.enabled=%s steering=%s steering.left=%s steering.right=%s "
         "target.left_clight=%s target.right_clight=%s",
         !snapshot.driving ? "paused" : ready ? "active" : "waiting",
         text(in.electric), text(in.left), text(in.right), text(in.hazard),
-        text(in.low_beam), text(in.high_beam), text(in.parking),
+        text(in.low_beam), text(in.high_beam), text(in.parking), text(in.reverse), text(snapshot.reverse_enabled),
         steering_status,
         text((snapshot.steering_request & light_intent::left) != 0),
         text((snapshot.steering_request & light_intent::right) != 0),
