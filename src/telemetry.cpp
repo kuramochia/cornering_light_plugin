@@ -16,29 +16,49 @@ const char* text(std::optional<bool> value)
 
 Snapshot finish_frame(bool driving, light_intent::Inputs& frame, light_intent::Mode mode)
 {
-    // 前フレームの値を再利用しない。停止中は今回受信した値も点灯判定に使わない。
+    unsigned state = 0;
+    return finish_frame(driving, frame, mode, {}, state);
+}
+
+Snapshot finish_frame(bool driving, light_intent::Inputs& frame, light_intent::Mode mode,
+    const light_intent::SteeringSettings& settings, unsigned& steering_state)
+{
     const auto inputs = std::exchange(frame, {});
-    return {driving, driving ? inputs : light_intent::Inputs{}, mode};
+    steering_state = driving ? light_intent::steering_requested(inputs, settings, steering_state) : 0;
+    std::optional<bool> steering_ready;
+    if (driving && settings.enabled) {
+        steering_ready = inputs.complete(settings.mode) && inputs.has_steering_inputs();
+    }
+    return {driving, driving ? inputs : light_intent::Inputs{}, mode, steering_state, steering_ready};
 }
 
 void Diagnostics::publish(scs_log_t log, const Snapshot& snapshot)
 {
     // 同じ状態を毎フレーム出力せず、変化したときだけ記録する。
-    if (last_logged_ == snapshot) {
+    auto summary = snapshot;
+    summary.inputs.speed.reset();
+    summary.inputs.steering.reset();
+    if (last_logged_ == summary) {
         return;
     }
-    last_logged_ = snapshot;
+    last_logged_ = summary;
     const auto& in = snapshot.inputs;
-    const bool ready = snapshot.driving && in.complete(snapshot.mode);
+    const bool ready = in.complete(snapshot.mode) || snapshot.steering_ready.value_or(false);
+    const char* steering_status = !snapshot.driving ? "paused"
+        : !snapshot.steering_ready.has_value() ? "disabled" : *snapshot.steering_ready ? "ready" : "waiting";
     const unsigned requested = snapshot.requested();
 
-    char message[256];
+    char message[320];
     std::snprintf(message, sizeof(message),
         "[cornering-light] state=%s electric=%s left=%s right=%s hazard=%s low_beam=%s high_beam=%s parking=%s "
+        "steering=%s steering.left=%s steering.right=%s "
         "target.left_clight=%s target.right_clight=%s",
         !snapshot.driving ? "paused" : ready ? "active" : "waiting",
         text(in.electric), text(in.left), text(in.right), text(in.hazard),
         text(in.low_beam), text(in.high_beam), text(in.parking),
+        steering_status,
+        text((snapshot.steering_request & light_intent::left) != 0),
+        text((snapshot.steering_request & light_intent::right) != 0),
         text((requested & light_intent::left) != 0), text((requested & light_intent::right) != 0));
     log(SCS_LOG_TYPE_message, message);
 }

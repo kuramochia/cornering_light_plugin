@@ -1,9 +1,45 @@
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 
 #include "config.h"
 
+#include <cmath>
+#include <cwchar>
+#include <cwctype>
+#include <limits>
+
 namespace config {
+
+namespace {
+
+bool read_number(const std::filesystem::path& path, const wchar_t* key, double fallback, double& result)
+{
+    wchar_t buffer[128]{};
+    const auto length = GetPrivateProfileStringW(L"steering", key, L"__missing__", buffer, 128, path.c_str());
+    if (std::wcscmp(buffer, L"__missing__") == 0) {
+        result = fallback;
+        return true;
+    }
+    if (length == 127) {
+        return false;
+    }
+    wchar_t* end = nullptr;
+    const double value = std::wcstod(buffer, &end);
+    if (end == buffer || !std::isfinite(value)) {
+        return false;
+    }
+    while (std::iswspace(*end)) {
+        ++end;
+    }
+    if (*end) {
+        return false;
+    }
+    result = value;
+    return true;
+}
+
+} // namespace
 
 Settings read_ini(const std::filesystem::path& path)
 {
@@ -25,12 +61,35 @@ Settings read_ini(const std::filesystem::path& path)
     // INI の数値は 0 / 1 のみ受け付け、それ以外は既定値を使い不正として通知する。
     const auto mode = GetPrivateProfileIntW(L"lighting", L"mode", 0, path.c_str());
     const auto logging = GetPrivateProfileIntW(L"lighting", L"logging", 1, path.c_str());
-    return {
+    Settings settings{
         .mode = mode == 1 ? Mode::parking : Mode::headlights,
         .status = mode <= 1 ? Status::loaded : Status::invalid,
         .logging = logging != 0,
         .invalid_logging = logging > 1,
     };
+    double enabled = 0, speed = 40, on = 15, off = 5;
+    settings.invalid_steering_enabled = !read_number(path, L"enabled", 0, enabled)
+        || (enabled != 0 && enabled != 1);
+    double steering_mode = 0;
+    settings.invalid_steering_mode = !read_number(path, L"mode", settings.mode == Mode::parking ? 1 : 0, steering_mode)
+        || (steering_mode != 0 && steering_mode != 1);
+    settings.steering.mode = settings.invalid_steering_mode ? settings.mode
+        : steering_mode == 1 ? Mode::parking : Mode::headlights;
+    settings.invalid_steering_speed = !read_number(path, L"max_speed_kmh", 40, speed)
+        || speed < 0 || speed > std::numeric_limits<float>::max();
+    const bool valid_on = read_number(path, L"on_percent", 15, on);
+    const bool valid_off = read_number(path, L"off_percent", 5, off);
+    settings.invalid_steering_angles = !valid_on || !valid_off || off < 0 || off > 100 || on <= 0 || on > 100
+        || static_cast<float>(off) >= static_cast<float>(on);
+    settings.steering.enabled = !settings.invalid_steering_enabled && enabled == 1;
+    if (!settings.invalid_steering_speed) {
+        settings.steering.max_speed_kmh = static_cast<float>(speed);
+    }
+    if (!settings.invalid_steering_angles) {
+        settings.steering.on_percent = static_cast<float>(on);
+        settings.steering.off_percent = static_cast<float>(off);
+    }
+    return settings;
 }
 
 const Settings& at_startup(const std::filesystem::path& path)
