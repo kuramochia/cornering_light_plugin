@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
 endif()
-project(cornering_light_plugin VERSION 1.0.0 LANGUAGES C CXX)
+project(cornering_light_plugin VERSION 1.1.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "Build with Visual Studio targeting Windows x64 (-A x64).")
