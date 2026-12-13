@@ -15,6 +15,15 @@ struct Settings {
     Status status = Status::invalid;
     bool logging = true;
     bool invalid_logging = false;
+    bool reverse_enabled = false;
+    bool invalid_reverse_enabled = false;
+    light_intent::Mode reverse_mode = light_intent::Mode::headlights;
+    bool invalid_reverse_mode = false;
+    light_intent::SteeringSettings steering;
+    bool invalid_steering_enabled = false;
+    bool invalid_steering_mode = false;
+    bool invalid_steering_speed = false;
+    bool invalid_steering_angles = false;
 };
 
 Settings read_ini(const std::filesystem::path& path);
