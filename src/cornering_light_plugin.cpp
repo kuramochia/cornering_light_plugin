@@ -57,6 +57,7 @@ struct LightingState {
     IndicatorPhaseReading pending_phase;
     player_light_control::VehicleLightReference player_vehicle;
     light_intent::Inputs frame;
+    unsigned steering_state = 0;
     player_light_control::Command command;
     // 左右別に、照合結果・元の状態・返却状態の組み合わせをビット記録し、ログの重複を抑える。
     std::array<unsigned, 2> seen{};
@@ -69,6 +70,7 @@ LightingState lighting;
 telemetry::Diagnostics diagnostics;
 unsigned char module_anchor;
 light_intent::Mode light_mode = light_intent::Mode::headlights;
+light_intent::SteeringSettings steering_settings;
 
 SCSAPI_VOID log_message(scs_log_type_t type, scs_string_t message)
 {
@@ -100,9 +102,22 @@ void load_settings()
 {
     const auto& settings = config::at_startup(plugin_ini_path());
     light_mode = settings.mode;
+    steering_settings = settings.steering;
     log_all = settings.logging;
     if (settings.invalid_logging) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] logging value; using logging=1");
+    }
+    if (settings.invalid_steering_enabled) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [steering] enabled; using enabled=0");
+    }
+    if (settings.invalid_steering_mode) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [steering] mode; using [lighting] mode");
+    }
+    if (settings.invalid_steering_speed) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [steering] max_speed_kmh; using 40");
+    }
+    if (settings.invalid_steering_angles) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [steering] angles; using on=15 and off=5 percent");
     }
     switch (settings.status) {
     case config::Status::loaded:
@@ -260,6 +275,23 @@ SCSAPI_VOID on_input(scs_string_t name, scs_u32_t, const scs_value_t* value, scs
     }
 }
 
+SCSAPI_VOID on_float_input(scs_string_t name, scs_u32_t, const scs_value_t* value, scs_context_t context)
+{
+    {
+        std::lock_guard lock(lighting_mutex);
+        auto& field = *static_cast<std::optional<float>*>(context);
+        field.reset();
+        if (value && value->type == SCS_VALUE_TYPE_float) {
+            field = value->value_float.value;
+        }
+    }
+    if (value && value->type != SCS_VALUE_TYPE_float) {
+        char message[160];
+        std::snprintf(message, sizeof(message), "[cornering-light] unexpected value type for %s", name);
+        log_message(SCS_LOG_TYPE_error, message);
+    }
+}
+
 SCSAPI_VOID on_phase_value(scs_string_t, scs_u32_t, const scs_value_t* value, scs_context_t)
 {
     {
@@ -290,7 +322,8 @@ SCSAPI_VOID on_event(scs_event_t event, const void*, scs_context_t)
         }
         if (event == SCS_TELEMETRY_EVENT_frame_end) {
             // フレームの入力を確定してクリアし、その時点の自車参照と点灯要求を組にする。
-            snapshot = telemetry::finish_frame(driving, lighting.frame, light_mode);
+            snapshot = telemetry::finish_frame(driving, lighting.frame, light_mode, steering_settings,
+                lighting.steering_state);
             lighting.command = driving ? player_light_control::Command{lighting.player_vehicle,
                 snapshot.requested()} : player_light_control::Command{};
         } else {
@@ -428,12 +461,19 @@ bool enable_hooks(unsigned char* module, const game_builds::Profile& profile)
     return true;
 }
 
-void rollback_callbacks(const scs_telemetry_init_params_v100_t& api, std::size_t channels, std::size_t events_registered)
+void rollback_callbacks(const scs_telemetry_init_params_v100_t& api, std::size_t channels,
+    std::size_t float_channels, std::size_t events_registered)
 {
     // 初期化途中の失敗時は、登録済みのイベントと入力チャンネルを逆順に解除する。
     while (events_registered > 0) {
         if (api.unregister_from_event(events[--events_registered]) != SCS_RESULT_ok) {
             log_message(SCS_LOG_TYPE_error, "[cornering-light] event rollback failed");
+        }
+    }
+    while (float_channels > 0) {
+        if (api.unregister_from_channel(light_intent::steering_channels[--float_channels].name, SCS_U32_NIL,
+                SCS_VALUE_TYPE_float) != SCS_RESULT_ok) {
+            log_message(SCS_LOG_TYPE_error, "[cornering-light] steering channel rollback failed");
         }
     }
     while (channels > 0) {
@@ -502,23 +542,38 @@ SCSAPI_RESULT scs_telemetry_init(scs_u32_t version, const scs_telemetry_init_par
             char message[160];
             std::snprintf(message, sizeof(message), "[cornering-light] cannot register input channel %s", channel.name);
             log_message(SCS_LOG_TYPE_error, message);
-            rollback_callbacks(api, channels_registered, 0);
+            rollback_callbacks(api, channels_registered, 0, 0);
             return SCS_RESULT_generic_error;
         }
         ++channels_registered;
+    }
+
+    std::size_t float_channels_registered = 0;
+    if (steering_settings.enabled) {
+        for (const auto& channel : light_intent::steering_channels) {
+            if (api.register_for_channel(channel.name, SCS_U32_NIL, SCS_VALUE_TYPE_float, flags, on_float_input,
+                    &(lighting.frame.*channel.field)) != SCS_RESULT_ok) {
+                char message[160];
+                std::snprintf(message, sizeof(message), "[cornering-light] cannot register input channel %s", channel.name);
+                log_message(SCS_LOG_TYPE_error, message);
+                rollback_callbacks(api, channels_registered, float_channels_registered, 0);
+                return SCS_RESULT_generic_error;
+            }
+            ++float_channels_registered;
+        }
     }
 
     std::size_t events_registered = 0;
     for (const auto event : events) {
         if (api.register_for_event(event, on_event, nullptr) != SCS_RESULT_ok) {
             log_message(SCS_LOG_TYPE_error, "[cornering-light] event registration failed");
-            rollback_callbacks(api, channels_registered, events_registered);
+            rollback_callbacks(api, channels_registered, float_channels_registered, events_registered);
             return SCS_RESULT_generic_error;
         }
         ++events_registered;
     }
     if (!enable_hooks(module, *profile)) {
-        rollback_callbacks(api, channels_registered, events_registered);
+        rollback_callbacks(api, channels_registered, float_channels_registered, events_registered);
         return SCS_RESULT_generic_error;
     }
     log_message(SCS_LOG_TYPE_message, "[cornering-light] player vehicle cornering light control active");
