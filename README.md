@@ -19,9 +19,9 @@ DLL は点灯を制御し、MOD は左右の照射用ロケーターとライト
 ゲームのバージョン表記が同じでも、実行ファイルが異なる場合は対象外です。
 
 1. ETS2 を終了します。別の DLL として入れた旧版が残っている場合は、プラグインフォルダーの外へ移します。
-2. [Release](https://github.com/kuramochia/cornering_light_plugin/releases) から最新の `cornering_light_plugin.dll` と [cornering_light_plugin.ini](cornering_light_plugin.ini) を 
-   ETS2 のインストール先の `bin\win_x64\plugins` に置きます。設定済みの INI は上書きしないでください。
-3. 同じく [Release](https://github.com/kuramochia/cornering_light_plugin/releases) にある **コーナリングライト対応 MOD** をダウンロードし、MOD フォルダにコピーします。
+2. [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) から最新の `cornering_light_plugin.dll` と [cornering_light_plugin.ini](cornering_light_plugin.ini) を 
+   ETS2 のインストール先の `bin\win_x64\plugins` に置きます。INI の設定を変更している場合、上書きする際は注意してください。
+3. 同じく [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) にある **コーナリングライト対応 MOD** をダウンロードし、MOD フォルダにコピーします。
 4. ETS2 を起動し、コーナリングライト対応 MOD を MOD マネージャーで有効にして、そのアクセサリーをトラックに装着します。
    同じアクセサリー定義を上書きする別の MOD との併用は避けてください。
 5. 暗所で停車し、車両の電源と連動させるライトをオンにして、左右のウィンカーを操作します。
