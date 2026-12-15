@@ -13,10 +13,15 @@ DLL は点灯を制御し、MOD は左右の照射用ロケーターとライト
 
 ## 対応環境と導入
 
-現時点での対象ゲームは **Windows x64 版 ETS2 1.62.3.3 の対応ビルド**です。
+対応しているゲームビルドは次のとおりです。
 
 プラグインはゲーム実行ファイルの SHA-256、PE 情報、フック対象のバイト列を照合し、一致しないビルドではライトを制御しません。
 ゲームのバージョン表記が同じでも、実行ファイルが異なる場合は対象外です。
+
+| ゲーム | バージョン | プラットフォーム |
+|---|---|---|
+| ETS2 | 1.62.3.3 | Windows x64 |
+| ETS2 | 1.62.4.2 | Windows x64 |
 
 1. ETS2 を終了します。別の DLL として入れた旧版が残っている場合は、プラグインフォルダーの外へ移します。
 2. [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) から最新の `cornering_light_plugin.dll` と [cornering_light_plugin.ini](cornering_light_plugin.ini) を 
