@@ -13,10 +13,17 @@ DLL は点灯を制御し、MOD は左右の照射用ロケーターとライト
 
 ## 対応環境と導入
 
-現時点での対象ゲームは **Windows x64 版 ETS2 1.62.3.3 の対応ビルド**です。
+ETS2 の Windows x64 のみ対応です。
 
 プラグインはゲーム実行ファイルの SHA-256、PE 情報、フック対象のバイト列を照合し、一致しないビルドではライトを制御しません。
 ゲームのバージョン表記が同じでも、実行ファイルが異なる場合は対象外です。
+
+対応ゲームビルドは次のとおりです。
+
+| 対応バージョン |
+|---|
+| 1.62.3.3 |
+| 1.62.4.2 |
 
 1. ETS2 を終了します。別の DLL として入れた旧版が残っている場合は、プラグインフォルダーの外へ移します。
 2. [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) から最新の `cornering_light_plugin.dll` と [cornering_light_plugin.ini](cornering_light_plugin.ini) を 
@@ -58,19 +65,24 @@ SDK 自体は個別のライトをオン・オフしません。
 内部処理の流れは [コーナリングライトプラグインの仕組み](HOW_IT_WORKS.md) を参照してください。
 
 ## 対応 MOD について
-[Release](https://github.com/kuramochia/cornering_light_plugin/releases) に **コーナリングライト対応 MOD** を一緒に置いています。
+[Releases](https://github.com/kuramochia/cornering_light_plugin/releases) に **コーナリングライト対応 MOD** を一緒に置いています。
 現時点では下記のトラック、バスのロケーターに、コーナリングライトに対応したパーツを用意しています。
+
++ v1.2 以降は、[Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) の hl_guard 用アクセサリについて、上書きでコーナリングライトが点灯するように実装しています。
++ この MOD のロードオーダーを [Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) より上に設定してください。
 ```
 トラック
-    ・Scania 2016 S/R   : hl_guard
-    ・Volvo FH4 ~ FH5   : hl_guard
+    ・Scania 2016 S/R       : hl_guard (Scania Custom Chrome Parts の hl_guard 用アクセサリを上書きで同梱)
+    ・Scania R/Streamline   : hl_guard
+    ・Volvo FH3 ~ FH5       : hl_guard
+    ・Mercedes MP3,MP4      : hl_guard
 バス
     ・MAN Lion's Coach  : f_light
     ・Scania Touring    : f_light
     ・Volvo 9700 DD     : f_light
 ```
 
-また、独自に対応 MOD を作ることができます。
+また、独自に対応 MOD を作ることができます。詳細は、[対応 MOD の作り方](#対応-mod-の作り方)を参照してください。
 
 ## INI 設定
 
@@ -163,7 +175,7 @@ MOD はこのビルドでは生成されません。別途作成または入手�
 
 ## 対応 MOD の作り方
 
-プラグインは車種名やアクセサリー名を判定に使わないため、他の車種でも下記の仕様を満たすコーナリングライト MOD を作れるはずです。
+プラグインは車種名やアクセサリー名を判定に使わないため、他の車種でも下記の仕様を満たすコーナリングライト MOD を作ることができます。
 
 ### 左右のライトを定義する
 
