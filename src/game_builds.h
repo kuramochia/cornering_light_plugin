@@ -34,6 +34,7 @@ struct Profile {
     std::size_t flare_type_offset;
     std::size_t flare_marker_offset;
     std::size_t flare_light_flags_offset;
+    std::size_t flare_diffuse_color_offset;
     // getter の this から車両ポインターを取得し、ライトフラグのアドレスで自車を照合する。
     std::size_t telemetry_vehicle_offset;
     std::size_t vehicle_light_flags_offset;
@@ -54,18 +55,6 @@ inline constexpr std::array<unsigned char, 24> ets2_162_phase_bytes{
 // ゲーム ID やバージョン表記だけでは既存プロファイルを流用しない。
 inline constexpr std::array profiles{
     Profile{
-        "eut2", "ETS2 1.62.3.3",
-        {0x05, 0x5e, 0xc5, 0x34, 0x3d, 0x53, 0xbd, 0x42,
-         0x7d, 0xe5, 0x4b, 0x06, 0xec, 0xa7, 0x49, 0x37,
-         0xf0, 0xd3, 0x48, 0xdb, 0xb0, 0xc5, 0xd7, 0x18,
-         0x62, 0xed, 0xdd, 0xcf, 0x45, 0xe2, 0xdb, 0x66},
-        0x6af6fd2f, 0x39f8000,
-        {0x8e34e0, ets2_162_lamp_bytes}, {0x5e7ca0, ets2_162_phase_bytes},
-        0x230, 0x104, 0x238, // フレア: 種別、識別値、ライトフラグ参照
-        0x18, 0x2a0,        // getter から車両、車両からライトフラグ
-        0x2000,             // police_hooter
-    },
-    Profile{
         "eut2", "ETS2 1.62.4.2",
         {0xa9, 0x4f, 0x93, 0x0a, 0x43, 0x21, 0xec, 0x4f,
          0x1e, 0x98, 0x4e, 0x45, 0x50, 0xb7, 0x26, 0x67,
@@ -73,7 +62,7 @@ inline constexpr std::array profiles{
          0x7c, 0x22, 0xdf, 0xa6, 0x97, 0x55, 0xc4, 0x85},
         0x6b1fc7b1, 0x39f9000,
         {0x8e3ca0, ets2_162_lamp_bytes}, {0x5e7fe0, ets2_162_phase_bytes},
-        0x230, 0x104, 0x238, // フレア: 種別、識別値、ライトフラグ参照
+        0x230, 0x104, 0x238, 0x124, // フレア: 種別、識別値、ライトフラグ参照、diffuse_color
         0x18, 0x2a0,        // getter から車両、車両からライトフラグ
         0x2000,             // police_hooter
     },

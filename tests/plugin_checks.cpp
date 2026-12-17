@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "../src/fade.h"
 #include "../src/flare_marker.h"
 #include "../src/game_builds.h"
 #include "../src/light_intent.h"
@@ -47,6 +48,35 @@ void require(bool condition, const char* message)
 
 int main(int argc, char** argv)
 {
+    fade::Channel left_fade, right_fade;
+    left_fade.resume(100);
+    right_fade.resume(100);
+    require(left_fade.update(true, 100, 5) == 1 && right_fade.update(true, 100, 5) == 1,
+        "fade channels did not turn on");
+    require(left_fade.update(false, 200, 5) == 1 && left_fade.update(false, 2700, 5) == 0.5F
+            && right_fade.update(true, 2700, 5) == 1,
+        "fade was not linear or independent");
+    left_fade.pause(2700);
+    left_fade.resume(12700);
+    require(left_fade.update(false, 12700, 5) == 0.5F && left_fade.update(false, 15199, 5) > 0
+            && left_fade.update(false, 15200, 5) == 0 && !left_fade.fading(),
+        "pause advanced the fade or its duration was incorrect");
+    require(left_fade.update(true, 16000, 5) == 1 && left_fade.update(false, 16100, 5) == 1
+            && left_fade.update(false, 18600, 5) == 0.5F && left_fade.update(true, 18600, 5) == 1
+            && left_fade.update(false, 18700, 5) == 1 && left_fade.update(false, 23700, 5) == 0,
+        "reactivation did not restore brightness and restart the next fade");
+    require(right_fade.update(false, 2701, 0) == 0 && !right_fade.fading(), "zero delay was not immediate");
+    require(right_fade.update(true, 3000, 0.5) == 1 && right_fade.update(false, 3100, 0.5) == 1
+            && right_fade.update(false, 3350, 0.5) == 0.5F && right_fade.update(false, 3600, 0.5) == 0,
+        "fractional fade duration was not respected");
+    fade::Channel long_fade;
+    long_fade.resume(0);
+    require(long_fade.update(true, 0, 1000000000) == 1
+            && long_fade.update(false, 0, 1000000000) == 1
+            && long_fade.update(false, 500000000000ULL, 1000000000) == 0.5F
+            && long_fade.update(false, 1000000000000ULL, 1000000000) == 0,
+        "large fade duration overflowed or was not linear");
+
     const auto& supported = game_builds::profiles[0];
     require(flare_marker::side(flare_marker::left, 0x2000, supported.flare_type_mask) == 1, "left marker not identified");
     require(flare_marker::side(flare_marker::right, 0x2000, supported.flare_type_mask) == 2, "right marker not identified");
@@ -65,6 +95,12 @@ int main(int argc, char** argv)
     unknown_hash[1] ^= 1;
     require(!game_builds::find(candidates, "eut2", unknown_hash), "unknown hash accepted");
     require(!game_builds::find(game_builds::profiles, "ats", supported.sha256), "unregistered ATS build accepted");
+    constexpr game_builds::Digest removed_build{
+        0x05, 0x5e, 0xc5, 0x34, 0x3d, 0x53, 0xbd, 0x42,
+        0x7d, 0xe5, 0x4b, 0x06, 0xec, 0xa7, 0x49, 0x37,
+        0xf0, 0xd3, 0x48, 0xdb, 0xb0, 0xc5, 0xd7, 0x18,
+        0x62, 0xed, 0xdd, 0xcf, 0x45, 0xe2, 0xdb, 0x66};
+    require(!game_builds::find(game_builds::profiles, "eut2", removed_build), "ETS2 1.62.3.3 remained supported");
 
     constexpr std::array<unsigned char, 2> lamp_bytes{1, 2};
     constexpr std::array<unsigned char, 2> phase_bytes{3, 4};
@@ -103,6 +139,12 @@ int main(int argc, char** argv)
     };
     using light_intent::Mode;
     const Command turn_left{{0x10, 500}, light_intent::requested(left_on_low, Mode::headlights)};
+    require(player_light_control::command_matches(ReferenceMatch::matches, 0x10, turn_left, 510)
+            && !player_light_control::command_matches(ReferenceMatch::no_fresh_telemetry, 0x10, turn_left, 510)
+            && !player_light_control::command_matches(ReferenceMatch::differs, 0x10, turn_left, 510)
+            && !player_light_control::command_matches(ReferenceMatch::matches, 0x20, turn_left, 510)
+            && !player_light_control::command_matches(ReferenceMatch::matches, 0x10, turn_left, 751),
+        "fade accepted a stale, missing or different owner");
     require(resolve_lamp_state(false, left, ReferenceMatch::matches, 0x10, turn_left, 510), "owned left lamp remained off");
     require(!resolve_lamp_state(true, right, ReferenceMatch::matches, 0x10, turn_left, 510), "owned right lamp remained on");
     require(!resolve_lamp_state(false, left, ReferenceMatch::differs, 0x20, turn_left, 510), "foreign flare was enabled");
