@@ -6,16 +6,20 @@
 #include <scssdk_telemetry.h>
 
 #include <array>
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <new>
 #include <utility>
 #include <vector>
 
 #include "config.h"
+#include "fade.h"
 #include "flare_marker.h"
 #include "game_builds.h"
 #include "light_intent.h"
@@ -73,6 +77,7 @@ light_intent::Mode light_mode = light_intent::Mode::headlights;
 light_intent::SteeringSettings steering_settings;
 bool reverse_enabled = false;
 light_intent::Mode reverse_mode = light_intent::Mode::headlights;
+double fade_seconds = 0;
 
 SCSAPI_VOID log_message(scs_log_type_t type, scs_string_t message)
 {
@@ -107,9 +112,13 @@ void load_settings()
     steering_settings = settings.steering;
     reverse_enabled = settings.reverse_enabled;
     reverse_mode = settings.reverse_mode;
+    fade_seconds = settings.fade_seconds;
     log_all = settings.logging;
     if (settings.invalid_logging) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] logging value; using logging=1");
+    }
+    if (settings.invalid_fade_seconds) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] fade_seconds; using 0");
     }
     if (settings.invalid_reverse_enabled) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [reverse] enabled; using enabled=0");
@@ -215,6 +224,126 @@ Flare read_flare(const void* self)
     return {};
 }
 
+struct FadeInstance {
+    const void* flare = nullptr;
+    std::uintptr_t owner = 0;
+    std::array<float, 3> original{};
+    std::array<float, 3> applied{};
+    fade::Channel channel;
+    bool resume_pending = false;
+    bool retired = false;
+};
+
+struct FadeNotice {
+    const char* error = nullptr;
+    const char* event = nullptr;
+    bool resumed = false;
+    float factor = 0;
+};
+
+std::vector<FadeInstance> fade_instances;
+
+bool read_flare_color(const void* self, std::array<float, 3>& color)
+{
+    __try {
+        std::memcpy(color.data(), static_cast<const unsigned char*>(self) + hook_profile->flare_diffuse_color_offset,
+            sizeof(float) * color.size());
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
+
+bool write_flare_color(void* self, const std::array<float, 3>& color)
+{
+    __try {
+        std::memcpy(static_cast<unsigned char*>(self) + hook_profile->flare_diffuse_color_offset, color.data(),
+            sizeof(float) * color.size());
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
+
+bool apply_fade(void* self, const Flare& flare, ReferenceMatch reference, bool requested, std::uint64_t now_ms,
+    FadeNotice& notice)
+{
+    auto it = std::find_if(fade_instances.begin(), fade_instances.end(), [&](const FadeInstance& instance) {
+        return instance.flare == self && instance.owner == flare.light_flags;
+    });
+    if (reference == ReferenceMatch::differs) {
+        if (it != fade_instances.end()) {
+            std::array<float, 3> current{};
+            if (!read_flare_color(self, current)) {
+                notice.error = "[cornering-light] cannot read previous vehicle flare color";
+            } else if (current != it->applied) {
+                notice.error = "[cornering-light] previous vehicle flare color changed; not restoring";
+            } else if (!write_flare_color(self, it->original)) {
+                notice.error = "[cornering-light] cannot restore previous vehicle flare color";
+            }
+            fade_instances.erase(it);
+        }
+        return requested;
+    }
+    if (!player_light_control::command_matches(reference, flare.light_flags, lighting.command, now_ms)) {
+        return requested;
+    }
+    if (it == fade_instances.end() && !requested) {
+        return false;
+    }
+
+    std::array<float, 3> current{};
+    if (!read_flare_color(self, current)
+        || !std::ranges::all_of(current, [](float value) { return std::isfinite(value); })) {
+        notice.error = "[cornering-light] cannot read flare diffuse color";
+        return requested;
+    }
+    if (it != fade_instances.end() && current != it->applied) {
+        notice.error = "[cornering-light] flare color changed externally; resetting fade";
+        fade_instances.erase(it);
+        return requested;
+    }
+    if (it != fade_instances.end() && it->retired) {
+        if (!requested) {
+            return false;
+        }
+        it->channel = {};
+        it->channel.resume(now_ms);
+        it->resume_pending = false;
+        it->retired = false;
+    }
+    if (it == fade_instances.end()) {
+        try {
+            fade_instances.push_back({self, flare.light_flags, current, current, {}});
+        } catch (const std::bad_alloc&) {
+            notice.error = "[cornering-light] cannot allocate fade state";
+            return requested;
+        }
+        it = std::prev(fade_instances.end());
+        it->channel.resume(now_ms);
+    }
+    const bool was_fading = it->channel.fading();
+    const float factor = it->channel.update(requested, now_ms, fade_seconds);
+    std::array<float, 3> color{};
+    for (std::size_t i = 0; i < color.size(); ++i) {
+        color[i] = it->original[i] * factor;
+    }
+    if (!write_flare_color(self, color)) {
+        notice.error = "[cornering-light] cannot write flare diffuse color";
+        return requested;
+    }
+    it->applied = color;
+    if (it->resume_pending) {
+        notice.resumed = true;
+        notice.factor = factor;
+        it->resume_pending = false;
+    }
+    if (was_fading != it->channel.fading()) {
+        notice.event = it->channel.fading() ? "started" : requested ? "cancelled by request" : "completed";
+    }
+    return requested || it->channel.fading();
+}
+
 std::uintptr_t read_telemetry_flags(const void* self)
 {
     __try {
@@ -249,18 +378,41 @@ bool __fastcall corner_lamp_state_hook(void* self)
     if (running.load(std::memory_order_acquire)) {
         const auto flare = read_flare(self);
         if (flare.side) {
-            std::lock_guard lock(lighting_mutex);
-            if (running.load(std::memory_order_relaxed)) {
-                const auto now_ms = GetTickCount64();
-                const auto reference = player_light_control::match_reference(flare.light_flags, lighting.player_vehicle,
-                    now_ms);
-                const bool effective = player_light_control::resolve_lamp_state(original, flare.side, reference,
-                    flare.light_flags, lighting.command, now_ms);
-                // 各照合結果に 4 通り（元の on/off × 返却する on/off）のビットを割り当てる。
-                const unsigned bit = static_cast<unsigned>(reference) * 4 + 2 * original + effective;
-                lighting.seen[flare.side - 1] |= 1U << bit;
-                return effective;
+            FadeNotice notice;
+            bool effective = original;
+            {
+                std::lock_guard lock(lighting_mutex);
+                if (running.load(std::memory_order_relaxed)) {
+                    const auto now_ms = GetTickCount64();
+                    const auto reference = player_light_control::match_reference(flare.light_flags, lighting.player_vehicle,
+                        now_ms);
+                    effective = player_light_control::resolve_lamp_state(original, flare.side, reference,
+                        flare.light_flags, lighting.command, now_ms);
+                    if (fade_seconds > 0 && lighting.driving
+                        && (reference == ReferenceMatch::matches || reference == ReferenceMatch::differs)) {
+                        effective = apply_fade(self, flare, reference, effective, now_ms, notice);
+                    }
+                    // 各照合結果に 4 通り（元の on/off × 返却する on/off）のビットを割り当てる。
+                    const unsigned bit = static_cast<unsigned>(reference) * 4 + 2 * original + effective;
+                    lighting.seen[flare.side - 1] |= 1U << bit;
+                }
             }
+            if (notice.error) {
+                log_message(SCS_LOG_TYPE_error, notice.error);
+            }
+            if (notice.resumed) {
+                char message[128];
+                std::snprintf(message, sizeof(message), "[cornering-light] %s fade resumed; factor=%.3f",
+                    flare.side == 1 ? "left" : "right", notice.factor);
+                log_message(SCS_LOG_TYPE_message, message);
+            }
+            if (notice.event) {
+                char message[128];
+                std::snprintf(message, sizeof(message), "[cornering-light] %s fade %s",
+                    flare.side == 1 ? "left" : "right", notice.event);
+                log_message(SCS_LOG_TYPE_message, message);
+            }
+            return effective;
         }
     }
     return original;
@@ -312,6 +464,13 @@ SCSAPI_VOID on_phase_value(scs_string_t, scs_u32_t, const scs_value_t* value, sc
         lighting.player_vehicle = lighting.driving && value && value->type == SCS_VALUE_TYPE_bool
             && phase.thread == GetCurrentThreadId() && phase.lit == (value->value_bool.value != 0)
             ? phase.reference : player_light_control::VehicleLightReference{};
+        if (lighting.player_vehicle.light_flags) {
+            for (auto& instance : fade_instances) {
+                if (instance.owner != lighting.player_vehicle.light_flags) {
+                    instance.retired = true;
+                }
+            }
+        }
     }
     if (value && value->type != SCS_VALUE_TYPE_bool) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] unexpected value type for left indicator phase");
@@ -337,7 +496,16 @@ SCSAPI_VOID on_event(scs_event_t event, const void*, scs_context_t)
             lighting.command = driving ? player_light_control::Command{lighting.player_vehicle,
                 snapshot.requested()} : player_light_control::Command{};
         } else {
-            // 開始・停止時は古い車両参照や要求を持ち越さない。
+            // 残灯は保持し、停止中の経過時間を含めない。車両参照は再照合する。
+            const auto now_ms = GetTickCount64();
+            for (auto& instance : fade_instances) {
+                if (event == SCS_TELEMETRY_EVENT_paused) {
+                    instance.channel.pause(now_ms);
+                } else {
+                    instance.channel.resume(now_ms);
+                    instance.resume_pending = !instance.retired && instance.channel.fading();
+                }
+            }
             lighting = {};
             lighting.driving = event == SCS_TELEMETRY_EVENT_started;
         }
@@ -532,6 +700,7 @@ SCSAPI_RESULT scs_telemetry_init(scs_u32_t version, const scs_telemetry_init_par
     {
         std::lock_guard lock(lighting_mutex);
         lighting = {};
+        fade_instances.clear();
     }
     read_failed = false;
     reported_read_failure = false;

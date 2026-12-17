@@ -63,6 +63,24 @@ bool verify_startup_settings(const std::filesystem::path& path)
         return false;
     }
     const auto defaults = config::read_ini(path);
+    if (defaults.fade_seconds != 0 || defaults.invalid_fade_seconds) {
+        std::fputs("missing fade duration did not default to zero\n", stderr);
+        return false;
+    }
+    for (const auto* value : {"0", "0.5", "1000000000", "-1", "nan", "inf", "1e999", "1e-999", "bad"}) {
+        {
+            std::ofstream file(path);
+            file << "[lighting]\nfade_seconds=" << value << '\n';
+        }
+        const auto fade = config::read_ini(path);
+        const std::string_view input(value);
+        const bool valid = input == "0" || input == "0.5" || input == "1000000000";
+        const double expected = input == "0.5" ? 0.5 : input == "1000000000" ? 1000000000.0 : 0.0;
+        if (fade.invalid_fade_seconds == valid || fade.fade_seconds != expected) {
+            std::fputs("fade duration was not validated correctly\n", stderr);
+            return false;
+        }
+    }
     if (defaults.reverse_enabled || defaults.invalid_reverse_enabled) {
         std::fputs("missing reverse setting did not default to disabled\n", stderr);
         return false;

@@ -15,6 +15,8 @@ struct Settings {
     Status status = Status::invalid;
     bool logging = true;
     bool invalid_logging = false;
+    double fade_seconds = 0;
+    bool invalid_fade_seconds = false;
     bool reverse_enabled = false;
     bool invalid_reverse_enabled = false;
     light_intent::Mode reverse_mode = light_intent::Mode::headlights;

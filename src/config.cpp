@@ -4,6 +4,7 @@
 
 #include "config.h"
 
+#include <cerrno>
 #include <cmath>
 #include <cwchar>
 #include <cwctype>
@@ -14,7 +15,7 @@ namespace config {
 namespace {
 
 bool read_number(const std::filesystem::path& path, const wchar_t* section, const wchar_t* key,
-    double fallback, double& result)
+    double fallback, double& result, bool reject_range_error = false)
 {
     wchar_t buffer[128]{};
     const auto length = GetPrivateProfileStringW(section, key, L"__missing__", buffer, 128, path.c_str());
@@ -26,8 +27,9 @@ bool read_number(const std::filesystem::path& path, const wchar_t* section, cons
         return false;
     }
     wchar_t* end = nullptr;
+    errno = 0;
     const double value = std::wcstod(buffer, &end);
-    if (end == buffer || !std::isfinite(value)) {
+    if (end == buffer || (reject_range_error && errno == ERANGE) || !std::isfinite(value)) {
         return false;
     }
     while (std::iswspace(*end)) {
@@ -68,6 +70,12 @@ Settings read_ini(const std::filesystem::path& path)
         .logging = logging != 0,
         .invalid_logging = logging > 1,
     };
+    double fade_seconds = 0;
+    settings.invalid_fade_seconds = !read_number(path, L"lighting", L"fade_seconds", 0, fade_seconds, true)
+        || fade_seconds < 0;
+    if (!settings.invalid_fade_seconds) {
+        settings.fade_seconds = fade_seconds;
+    }
     double reverse_enabled = 0;
     settings.invalid_reverse_enabled = !read_number(path, L"reverse", L"enabled", 0, reverse_enabled)
         || (reverse_enabled != 0 && reverse_enabled != 1);

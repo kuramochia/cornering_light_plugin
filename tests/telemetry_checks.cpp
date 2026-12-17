@@ -1,4 +1,5 @@
 #include "../src/telemetry.h"
+#include "../src/fade.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -89,6 +90,27 @@ int main()
     inputs = right_on_high;
     diagnostics.publish(log, headlights_frame());
     expect("active", false, true);
+
+    fade::Channel hazard_fade, electric_fade;
+    hazard_fade.resume(0);
+    electric_fade.resume(0);
+    inputs = left_on_low;
+    const auto turn_on = headlights_frame().requested();
+    require(hazard_fade.update((turn_on & light_intent::left) != 0, 0, 5) == 1
+            && electric_fade.update((turn_on & light_intent::left) != 0, 0, 5) == 1,
+        "turn signal did not start fading state");
+    inputs = left_on_low;
+    inputs.hazard = true;
+    const auto hazard_request = headlights_frame().requested();
+    inputs = left_on_low;
+    inputs.electric = false;
+    const auto electric_request = headlights_frame().requested();
+    require(hazard_request == 0 && electric_request == 0
+            && hazard_fade.update(hazard_request != 0, 100, 5) == 1
+            && electric_fade.update(electric_request != 0, 100, 5) == 1
+            && hazard_fade.update(false, 2600, 5) == 0.5F
+            && electric_fade.update(false, 2600, 5) == 0.5F,
+        "hazard or electric off did not begin fading");
 
     inputs.electric = true;
     inputs.left = false;

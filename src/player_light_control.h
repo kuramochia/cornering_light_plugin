@@ -31,6 +31,13 @@ struct Command {
     unsigned lamps = 0;
 };
 
+constexpr bool command_matches(ReferenceMatch live_reference, std::uintptr_t flare_flags, Command command,
+    std::uint64_t now_ms)
+{
+    return live_reference == ReferenceMatch::matches
+        && match_reference(flare_flags, command.owner, now_ms) == ReferenceMatch::matches;
+}
+
 constexpr bool resolve_lamp_state(bool stock, unsigned side, ReferenceMatch live_reference, std::uintptr_t flare_flags,
     Command command, std::uint64_t now_ms)
 {
@@ -39,7 +46,7 @@ constexpr bool resolve_lamp_state(bool stock, unsigned side, ReferenceMatch live
         return stock;
     }
     // 自車と確認できたフレアでも、要求作成時の所有車両が一致・有効でなければ消灯する。
-    return match_reference(flare_flags, command.owner, now_ms) == ReferenceMatch::matches && (command.lamps & side) != 0;
+    return command_matches(live_reference, flare_flags, command, now_ms) && (command.lamps & side) != 0;
 }
 
 } // namespace player_light_control
