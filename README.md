@@ -71,11 +71,16 @@ SDK 自体は個別のライトをオン・オフしません。
 + v1.2 以降は、[Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) の hl_guard 用アクセサリについて、上書きでコーナリングライトが点灯するように実装しています。
 + この MOD のロードオーダーを [Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) より上に設定してください。
 ```
-トラック
-    ・Scania 2016 S/R       : hl_guard (Scania Custom Chrome Parts の hl_guard 用アクセサリを上書きで同梱)
-    ・Scania R/Streamline   : hl_guard
-    ・Volvo FH3 ~ FH5       : hl_guard
-    ・Mercedes MP3,MP4      : hl_guard
+対象車種：
+トラック(hl_guard)
+    ・Scania 2016 S/R
+    ・Scania R/Streamline
+    ・Volvo FH3 ~ FH6
+    ・Mercedes MP3,MP4
+    ・DAF XF/XF Euro6/XF 2021/XG/XG+/XD
+    ・Iveco Stralis/Hi-Way/S-Way
+    ・MAN TGX/TGX Euro6/TGX 2020
+    ・Renault Magnum/Premium/T
 バス
     ・MAN Lion's Coach  : f_light
     ・Scania Touring    : f_light
