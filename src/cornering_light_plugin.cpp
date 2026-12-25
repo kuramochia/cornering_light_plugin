@@ -115,7 +115,7 @@ std::string getSelfDllVersion()
         return "";
     }
 
-    std::array<wchar_t, 32768> path{};
+    std::array<wchar_t, MAX_PATH> path{};
     const auto length = GetModuleFileNameW(self, path.data(), static_cast<DWORD>(path.size()));
     if (length == 0 || length >= path.size()) {
         return "";
