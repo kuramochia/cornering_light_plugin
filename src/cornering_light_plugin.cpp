@@ -26,6 +26,8 @@
 #include "player_light_control.h"
 #include "telemetry.h"
 
+#pragma comment(lib, "Version.lib")
+
 namespace {
 
 constexpr std::array events{
@@ -103,6 +105,42 @@ std::filesystem::path plugin_ini_path()
     const auto length = GetModuleFileNameW(self, path.data(), static_cast<DWORD>(path.size()));
     return length && length < path.size()
         ? std::filesystem::path(path.data()).parent_path() / config::file_name : std::filesystem::path{};
+}
+
+std::string getSelfDllVersion()
+{
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&module_anchor), &self)) {
+        return "";
+    }
+
+    std::array<wchar_t, 32768> path{};
+    const auto length = GetModuleFileNameW(self, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length >= path.size()) {
+        return "";
+    }
+
+    UINT size = GetFileVersionInfoSizeW(path.data(), nullptr);
+    if (size == 0) {
+        return "";
+    }
+
+    std::vector<unsigned char> buffer(size);
+    if (GetFileVersionInfoW(path.data(), 0, size, buffer.data())) {
+        VS_FIXEDFILEINFO* version_info = nullptr;
+        UINT version_info_size = 0;
+        if (VerQueryValueW(buffer.data(), L"\\", reinterpret_cast<LPVOID*>(&version_info), &version_info_size)
+                && version_info && version_info_size >= sizeof(*version_info)) {
+            const auto major = HIWORD(version_info->dwFileVersionMS);
+            const auto minor = LOWORD(version_info->dwFileVersionMS);
+            const auto build = HIWORD(version_info->dwFileVersionLS);
+            const auto revision = LOWORD(version_info->dwFileVersionLS);
+            return std::to_string(major) + "." + std::to_string(minor) + "."
+                + std::to_string(build) + "." + std::to_string(revision);
+        }
+    }
+    return "";
 }
 
 void load_settings()
@@ -682,6 +720,10 @@ SCSAPI_RESULT scs_telemetry_init(scs_u32_t version, const scs_telemetry_init_par
     }
     game_log = api.common.log;
     load_settings();
+
+    const auto dll_version = getSelfDllVersion();
+    log_message(SCS_LOG_TYPE_message, ("[cornering-light] DLL version: " + dll_version).c_str());
+
     const game_builds::Profile* profile = nullptr;
     auto* module = supported_module(api.common.game_id, profile);
     if (!module) {
