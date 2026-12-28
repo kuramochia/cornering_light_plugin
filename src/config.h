@@ -3,6 +3,7 @@
 #include "light_intent.h"
 
 #include <filesystem>
+#include <optional>
 
 namespace config {
 
@@ -17,6 +18,8 @@ struct Settings {
     bool invalid_logging = false;
     double fade_seconds = 0;
     bool invalid_fade_seconds = false;
+    std::optional<float> brightness_cd;
+    bool invalid_brightness_cd = false;
     bool reverse_enabled = false;
     bool invalid_reverse_enabled = false;
     light_intent::Mode reverse_mode = light_intent::Mode::headlights;

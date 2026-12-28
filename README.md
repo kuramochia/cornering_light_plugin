@@ -99,6 +99,7 @@ SDK 自体は個別のライトをオン・オフしません。
 mode=0
 logging=1
 fade_seconds=0
+;brightness_cd=7200
 
 [reverse]
 enabled=0
@@ -119,8 +120,11 @@ off_percent=5
 | `mode` | ウィンカーによる点灯条件。`0` はロービームまたはハイビーム（初期値）、`1` はスモールライト（車幅灯）。ウィンカー点灯には電源 ON・ハザード OFF が必要です。 |
 | `logging` | `0` はプラグインのエラーのみ、`1` はすべてのプラグインログを `game.log.txt` に出力します（初期値）。 |
 | `fade_seconds` | 消灯要求後に線形に減光する時間（秒）。小数も指定できます。初期値 `0` は即時消灯です。 |
+| `brightness_cd` | 自車のコーナリングライトの diffuse 強度を cd で上書きします。小数を含む `0` 以上の有限値を指定できます。省略時や不正値の場合は MOD の値を使います。 |
 
 `fade_seconds` が 0 より大きい場合、左右は独立して減光し、減光中に再点灯が要求されると直ちに元の明るさに戻ります。減光はハザードや電源を OFF にした後も続きます。一時停止中は残灯時間を進めません。一時停止中は自車を照合できないためゲーム本来の判定に戻り、復帰後に残りの明るさで再開します。
+
+`brightness_cd` は MOD の `setup: candela_hue_saturation` 用です。色味、`specular_color`、マスク、照射角は変更しません。指定時はその強度を基準に減光します。`0` は diffuse 成分のみをゼロにし、`specular_color` の反射は残ります。不正値はエラーを記録します。
 
 ### `[reverse]` 後退時の点灯
 
@@ -228,7 +232,7 @@ SiiNunit
       outer_angle: 150
       fade_distance: 100
       fade_span: 30
-        # コーナリングライト判定その２：state_change_duration で左右のフレア判定。0.1273719 が左。0.1273723 が右。
+      # コーナリングライト判定その２：state_change_duration で左右のフレア判定。0.1273719 が左。0.1273723 が右。
       state_change_duration: 0.1273719
    }
 }

@@ -67,6 +67,26 @@ bool verify_startup_settings(const std::filesystem::path& path)
         std::fputs("missing fade duration did not default to zero\n", stderr);
         return false;
     }
+    if (defaults.brightness_cd || defaults.invalid_brightness_cd) {
+        std::fputs("missing brightness_cd did not retain the MOD brightness\n", stderr);
+        return false;
+    }
+    struct BrightnessCase {
+        const char* value;
+        std::optional<float> expected;
+    };
+    for (const auto& test : {BrightnessCase{"7200.5", 7200.5F}, {"0", 0.0F}, {"-1", {}}, {"nan", {}},
+            {"inf", {}}, {"3.5e38", {}}, {"1e-100", {}}, {"7200 cd", {}}, {"", {}}}) {
+        {
+            std::ofstream file(path);
+            file << "[lighting]\nbrightness_cd=" << test.value << '\n';
+        }
+        const auto settings = config::read_ini(path);
+        if (settings.brightness_cd != test.expected || settings.invalid_brightness_cd == test.expected.has_value()) {
+            std::fprintf(stderr, "incorrect brightness_cd handling for '%s'\n", test.value);
+            return false;
+        }
+    }
     for (const auto* value : {"0", "0.5", "1000000000", "-1", "nan", "inf", "1e999", "1e-999", "bad"}) {
         {
             std::ofstream file(path);

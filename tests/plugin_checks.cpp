@@ -4,11 +4,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "../src/fade.h"
+#include "../src/flare_color.h"
 #include "../src/flare_marker.h"
 #include "../src/game_builds.h"
 #include "../src/light_intent.h"
@@ -48,6 +50,19 @@ void require(bool condition, const char* message)
 
 int main(int argc, char** argv)
 {
+    const auto white = flare_color::with_candela({0.764F, 0.764F, 0.764F}, 7200);
+    require(white && std::abs((*white)[0] - 2.291831F) < 0.00001F
+            && (*white)[0] == (*white)[1] && (*white)[0] == (*white)[2],
+        "7200 cd did not give the expected white diffuse intensity");
+    const std::array tinted{1.0F, 0.5F, 0.25F};
+    const auto scaled = flare_color::with_candela(tinted, 7200);
+    require(scaled && std::abs((*scaled)[0] - 3.895732F) < 0.00001F
+            && (*scaled)[1] == (*scaled)[0] * 0.5F && (*scaled)[2] == (*scaled)[0] * 0.25F,
+        "candela override rejected a tinted flare or changed the RGB ratio");
+    const std::array black{0.0F, 0.0F, 0.0F};
+    require(flare_color::with_candela(tinted, 0) == black && !flare_color::with_candela(black, 7200),
+        "zero override or colorless-source handling was incorrect");
+
     fade::Channel left_fade, right_fade;
     left_fade.resume(100);
     right_fade.resume(100);
