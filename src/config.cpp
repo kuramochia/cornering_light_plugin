@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "config.h"
+#include "flare_color.h"
 
 #include <cerrno>
 #include <cmath>
@@ -75,6 +76,13 @@ Settings read_ini(const std::filesystem::path& path)
         || fade_seconds < 0;
     if (!settings.invalid_fade_seconds) {
         settings.fade_seconds = fade_seconds;
+    }
+    constexpr double missing_cd = -std::numeric_limits<double>::infinity();
+    double candela = missing_cd;
+    settings.invalid_brightness_cd = !read_number(path, L"lighting", L"brightness_cd", missing_cd, candela, true)
+        || (candela != missing_cd && !flare_color::valid_candela(candela));
+    if (!settings.invalid_brightness_cd && candela != missing_cd) {
+        settings.brightness_cd = static_cast<float>(candela);
     }
     double reverse_enabled = 0;
     settings.invalid_reverse_enabled = !read_number(path, L"reverse", L"enabled", 0, reverse_enabled)

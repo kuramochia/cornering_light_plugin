@@ -20,6 +20,7 @@
 
 #include "config.h"
 #include "fade.h"
+#include "flare_color.h"
 #include "flare_marker.h"
 #include "game_builds.h"
 #include "light_intent.h"
@@ -80,6 +81,7 @@ light_intent::SteeringSettings steering_settings;
 bool reverse_enabled = false;
 light_intent::Mode reverse_mode = light_intent::Mode::headlights;
 double fade_seconds = 0;
+std::optional<float> brightness_cd;
 
 SCSAPI_VOID log_message(scs_log_type_t type, scs_string_t message)
 {
@@ -151,12 +153,20 @@ void load_settings()
     reverse_enabled = settings.reverse_enabled;
     reverse_mode = settings.reverse_mode;
     fade_seconds = settings.fade_seconds;
+    brightness_cd = settings.brightness_cd;
     log_all = settings.logging;
     if (settings.invalid_logging) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] logging value; using logging=1");
     }
     if (settings.invalid_fade_seconds) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] fade_seconds; using 0");
+    }
+    if (settings.invalid_brightness_cd) {
+        log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] brightness_cd; using MOD brightness");
+    } else if (brightness_cd && log_all) {
+        char message[128];
+        std::snprintf(message, sizeof(message), "[cornering-light] brightness_cd override=%.6g cd", *brightness_cd);
+        log_message(SCS_LOG_TYPE_message, message);
     }
     if (settings.invalid_reverse_enabled) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [reverse] enabled; using enabled=0");
@@ -266,6 +276,7 @@ struct FadeInstance {
     const void* flare = nullptr;
     std::uintptr_t owner = 0;
     std::array<float, 3> original{};
+    std::array<float, 3> target{};
     std::array<float, 3> applied{};
     fade::Channel channel;
     bool resume_pending = false;
@@ -303,7 +314,7 @@ bool write_flare_color(void* self, const std::array<float, 3>& color)
     }
 }
 
-bool apply_fade(void* self, const Flare& flare, ReferenceMatch reference, bool requested, std::uint64_t now_ms,
+bool apply_flare_color(void* self, const Flare& flare, ReferenceMatch reference, bool requested, std::uint64_t now_ms,
     FadeNotice& notice)
 {
     auto it = std::find_if(fade_instances.begin(), fade_instances.end(), [&](const FadeInstance& instance) {
@@ -351,8 +362,16 @@ bool apply_fade(void* self, const Flare& flare, ReferenceMatch reference, bool r
         it->retired = false;
     }
     if (it == fade_instances.end()) {
+        auto target = current;
+        if (brightness_cd) {
+            if (const auto adjusted = flare_color::with_candela(current, *brightness_cd)) {
+                target = *adjusted;
+            } else {
+                notice.error = "[cornering-light] cannot scale flare diffuse color in cd; using MOD color";
+            }
+        }
         try {
-            fade_instances.push_back({self, flare.light_flags, current, current, {}});
+            fade_instances.push_back({self, flare.light_flags, current, target, current, {}});
         } catch (const std::bad_alloc&) {
             notice.error = "[cornering-light] cannot allocate fade state";
             return requested;
@@ -360,11 +379,14 @@ bool apply_fade(void* self, const Flare& flare, ReferenceMatch reference, bool r
         it = std::prev(fade_instances.end());
         it->channel.resume(now_ms);
     }
+    if (!requested && fade_seconds == 0) {
+        return false;
+    }
     const bool was_fading = it->channel.fading();
     const float factor = it->channel.update(requested, now_ms, fade_seconds);
     std::array<float, 3> color{};
     for (std::size_t i = 0; i < color.size(); ++i) {
-        color[i] = it->original[i] * factor;
+        color[i] = it->target[i] * factor;
     }
     if (!write_flare_color(self, color)) {
         notice.error = "[cornering-light] cannot write flare diffuse color";
@@ -426,9 +448,9 @@ bool __fastcall corner_lamp_state_hook(void* self)
                         now_ms);
                     effective = player_light_control::resolve_lamp_state(original, flare.side, reference,
                         flare.light_flags, lighting.command, now_ms);
-                    if (fade_seconds > 0 && lighting.driving
+                    if ((fade_seconds > 0 || brightness_cd) && lighting.driving
                         && (reference == ReferenceMatch::matches || reference == ReferenceMatch::differs)) {
-                        effective = apply_fade(self, flare, reference, effective, now_ms, notice);
+                        effective = apply_flare_color(self, flare, reference, effective, now_ms, notice);
                     }
                     // 各照合結果に 4 通り（元の on/off × 返却する on/off）のビットを割り当てる。
                     const unsigned bit = static_cast<unsigned>(reference) * 4 + 2 * original + effective;
