@@ -42,7 +42,7 @@ Predicate original_left_indicator_phase = nullptr;
 unsigned char* hook_module = nullptr;
 const game_builds::Profile* hook_profile = nullptr;
 scs_log_t game_log = nullptr;
-bool log_all = false;
+std::atomic<bool> log_all{false};
 std::atomic<bool> running{false};
 std::atomic<bool> read_failed{false};
 bool reported_read_failure = false;
@@ -82,6 +82,11 @@ bool reverse_enabled = false;
 light_intent::Mode reverse_mode = light_intent::Mode::headlights;
 double fade_seconds = 0;
 std::optional<float> brightness_cd;
+std::filesystem::path ini_path;
+config::Reloader config_reloader;
+std::mutex reload_mutex;
+bool reverse_available = false;
+bool steering_available = false;
 
 SCSAPI_VOID log_message(scs_log_type_t type, scs_string_t message)
 {
@@ -145,9 +150,8 @@ std::string getSelfDllVersion()
     return "";
 }
 
-void load_settings()
+void apply_settings(const config::Settings& settings)
 {
-    const auto& settings = config::at_startup(plugin_ini_path());
     light_mode = settings.mode;
     steering_settings = settings.steering;
     reverse_enabled = settings.reverse_enabled;
@@ -155,6 +159,13 @@ void load_settings()
     fade_seconds = settings.fade_seconds;
     brightness_cd = settings.brightness_cd;
     log_all = settings.logging;
+}
+
+void load_settings()
+{
+    ini_path = plugin_ini_path();
+    const auto& settings = config::at_startup(ini_path);
+    apply_settings(settings);
     if (settings.invalid_logging) {
         log_message(SCS_LOG_TYPE_error, "[cornering-light] invalid [lighting] logging value; using logging=1");
     }
@@ -281,6 +292,7 @@ struct FadeInstance {
     fade::Channel channel;
     bool resume_pending = false;
     bool retired = false;
+    std::optional<float> brightness;
 };
 
 struct FadeNotice {
@@ -337,8 +349,8 @@ bool apply_flare_color(void* self, const Flare& flare, ReferenceMatch reference,
     if (!player_light_control::command_matches(reference, flare.light_flags, lighting.command, now_ms)) {
         return requested;
     }
-    if (it == fade_instances.end() && !requested) {
-        return false;
+    if (it == fade_instances.end() && (!requested || (fade_seconds == 0 && !brightness_cd))) {
+        return requested;
     }
 
     std::array<float, 3> current{};
@@ -349,6 +361,14 @@ bool apply_flare_color(void* self, const Flare& flare, ReferenceMatch reference,
     }
     if (it != fade_instances.end() && current != it->applied) {
         notice.error = "[cornering-light] flare color changed externally; resetting fade";
+        fade_instances.erase(it);
+        return requested;
+    }
+    if (it != fade_instances.end() && fade_seconds == 0 && !brightness_cd) {
+        if (!write_flare_color(self, it->original)) {
+            notice.error = "[cornering-light] cannot restore flare diffuse color";
+            return requested;
+        }
         fade_instances.erase(it);
         return requested;
     }
@@ -371,7 +391,7 @@ bool apply_flare_color(void* self, const Flare& flare, ReferenceMatch reference,
             }
         }
         try {
-            fade_instances.push_back({self, flare.light_flags, current, target, current, {}});
+            fade_instances.push_back({self, flare.light_flags, current, target, current, {}, false, false, brightness_cd});
         } catch (const std::bad_alloc&) {
             notice.error = "[cornering-light] cannot allocate fade state";
             return requested;
@@ -379,7 +399,19 @@ bool apply_flare_color(void* self, const Flare& flare, ReferenceMatch reference,
         it = std::prev(fade_instances.end());
         it->channel.resume(now_ms);
     }
+    if (it->brightness != brightness_cd) {
+        it->target = it->original;
+        if (brightness_cd) {
+            if (const auto adjusted = flare_color::with_candela(it->original, *brightness_cd)) {
+                it->target = *adjusted;
+            } else {
+                notice.error = "[cornering-light] cannot scale flare diffuse color in cd; using MOD color";
+            }
+        }
+        it->brightness = brightness_cd;
+    }
     if (!requested && fade_seconds == 0) {
+        it->channel.update(false, now_ms, 0);
         return false;
     }
     const bool was_fading = it->channel.fading();
@@ -448,7 +480,7 @@ bool __fastcall corner_lamp_state_hook(void* self)
                         now_ms);
                     effective = player_light_control::resolve_lamp_state(original, flare.side, reference,
                         flare.light_flags, lighting.command, now_ms);
-                    if ((fade_seconds > 0 || brightness_cd) && lighting.driving
+                    if ((fade_seconds > 0 || brightness_cd || !fade_instances.empty()) && lighting.driving
                         && (reference == ReferenceMatch::matches || reference == ReferenceMatch::differs)) {
                         effective = apply_flare_color(self, flare, reference, effective, now_ms, notice);
                     }
@@ -539,12 +571,46 @@ SCSAPI_VOID on_phase_value(scs_string_t, scs_u32_t, const scs_value_t* value, sc
 
 SCSAPI_VOID on_event(scs_event_t event, const void*, scs_context_t)
 {
+    if (event == SCS_TELEMETRY_EVENT_frame_end && running.load(std::memory_order_acquire)) {
+        std::lock_guard reload_lock(reload_mutex);
+        config::Settings settings;
+        switch (config_reloader.take_update(GetTickCount64(), settings)) {
+        case config::ReloadResult::updated:
+            if ((settings.reverse_enabled && !reverse_available) || (settings.steering.enabled && !steering_available)) {
+                log_message(SCS_LOG_TYPE_error,
+                    "[cornering-light] settings not reloaded: required telemetry channels unavailable");
+                break;
+            }
+            {
+                std::lock_guard lock(lighting_mutex);
+                if (steering_settings.enabled != settings.steering.enabled
+                    || steering_settings.mode != settings.steering.mode
+                    || steering_settings.max_speed_kmh != settings.steering.max_speed_kmh
+                    || steering_settings.on_percent != settings.steering.on_percent
+                    || steering_settings.off_percent != settings.steering.off_percent) {
+                    lighting.steering_state = 0;
+                }
+                apply_settings(settings);
+            }
+            log_message(SCS_LOG_TYPE_message, "[cornering-light] INI settings reloaded");
+            break;
+        case config::ReloadResult::error:
+            log_message(SCS_LOG_TYPE_error, "[cornering-light] INI reload failed; previous settings retained");
+            break;
+        case config::ReloadResult::watch_error:
+            log_message(SCS_LOG_TYPE_error, "[cornering-light] INI change notifications stopped");
+            break;
+        case config::ReloadResult::unchanged:
+            break;
+        }
+    }
     std::array<unsigned, 2> new_decisions{};
-    telemetry::Snapshot snapshot{false, {}, light_mode};
+    telemetry::Snapshot snapshot;
     bool driving = false;
     {
         std::lock_guard lock(lighting_mutex);
         driving = lighting.driving;
+        snapshot.mode = light_mode;
         for (std::size_t i = 0; i < new_decisions.size(); ++i) {
             new_decisions[i] = lighting.seen[i] & ~lighting.reported[i];
             lighting.reported[i] |= new_decisions[i];
@@ -779,35 +845,48 @@ SCSAPI_RESULT scs_telemetry_init(scs_u32_t version, const scs_telemetry_init_par
     }
 
     std::size_t channels_registered = 0;
+    reverse_available = false;
+    steering_available = false;
     for (const auto& channel : light_intent::channels) {
-        if (channel.field == &light_intent::Inputs::reverse && !reverse_enabled) {
-            continue;
-        }
         if (api.register_for_channel(channel.name, SCS_U32_NIL, SCS_VALUE_TYPE_bool, flags, on_input,
                 &(lighting.frame.*channel.field)) != SCS_RESULT_ok) {
             char message[160];
             std::snprintf(message, sizeof(message), "[cornering-light] cannot register input channel %s", channel.name);
             log_message(SCS_LOG_TYPE_error, message);
-            rollback_callbacks(api, channels_registered, 0, 0);
-            return SCS_RESULT_generic_error;
+            if (channel.field != &light_intent::Inputs::reverse || reverse_enabled) {
+                rollback_callbacks(api, channels_registered, 0, 0);
+                return SCS_RESULT_generic_error;
+            }
+            continue;
         }
         ++channels_registered;
+        if (channel.field == &light_intent::Inputs::reverse) {
+            reverse_available = true;
+        }
     }
 
     std::size_t float_channels_registered = 0;
-    if (steering_settings.enabled) {
-        for (const auto& channel : light_intent::steering_channels) {
-            if (api.register_for_channel(channel.name, SCS_U32_NIL, SCS_VALUE_TYPE_float, flags, on_float_input,
-                    &(lighting.frame.*channel.field)) != SCS_RESULT_ok) {
-                char message[160];
-                std::snprintf(message, sizeof(message), "[cornering-light] cannot register input channel %s", channel.name);
-                log_message(SCS_LOG_TYPE_error, message);
+    for (const auto& channel : light_intent::steering_channels) {
+        if (api.register_for_channel(channel.name, SCS_U32_NIL, SCS_VALUE_TYPE_float, flags, on_float_input,
+                &(lighting.frame.*channel.field)) != SCS_RESULT_ok) {
+            char message[160];
+            std::snprintf(message, sizeof(message), "[cornering-light] cannot register input channel %s", channel.name);
+            log_message(SCS_LOG_TYPE_error, message);
+            if (steering_settings.enabled) {
                 rollback_callbacks(api, channels_registered, float_channels_registered, 0);
                 return SCS_RESULT_generic_error;
             }
-            ++float_channels_registered;
+            while (float_channels_registered > 0) {
+                if (api.unregister_from_channel(light_intent::steering_channels[--float_channels_registered].name,
+                        SCS_U32_NIL, SCS_VALUE_TYPE_float) != SCS_RESULT_ok) {
+                    log_message(SCS_LOG_TYPE_error, "[cornering-light] steering channel rollback failed");
+                }
+            }
+            break;
         }
+        ++float_channels_registered;
     }
+    steering_available = float_channels_registered == std::size(light_intent::steering_channels);
 
     std::size_t events_registered = 0;
     for (const auto event : events) {
@@ -822,6 +901,12 @@ SCSAPI_RESULT scs_telemetry_init(scs_u32_t version, const scs_telemetry_init_par
         rollback_callbacks(api, channels_registered, float_channels_registered, events_registered);
         return SCS_RESULT_generic_error;
     }
+    {
+        std::lock_guard lock(reload_mutex);
+        if (!config_reloader.start(ini_path)) {
+            log_message(SCS_LOG_TYPE_error, "[cornering-light] cannot start INI change notifications");
+        }
+    }
     log_message(SCS_LOG_TYPE_message, "[cornering-light] player vehicle cornering light control active");
     if (log_all) {
         diagnostics.publish(log_message, {false, {}, light_mode});
@@ -833,6 +918,10 @@ SCSAPI_VOID scs_telemetry_shutdown()
 {
     // 新しい制御を止めてからフックを無効化する。実行中の detour のため DLL は固定したまま。
     running.store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(reload_mutex);
+        config_reloader.stop();
+    }
     if (hook_module && hook_profile) {
         disable_hook(hook_module + hook_profile->lamp_state.rva, "disabling lamp state hook");
         disable_hook(hook_module + hook_profile->phase_getter.rva, "disabling left indicator phase hook");

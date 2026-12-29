@@ -205,6 +205,153 @@ bool verify_reverse_mode(const std::filesystem::path& path, int lighting_mode, c
     return true;
 }
 
+bool verify_reload(const std::filesystem::path& path)
+{
+    using config::ReloadResult;
+    config::Reloader reloader;
+    config::Settings active;
+    const auto write = [&](const char* text) {
+        std::ofstream file(path);
+        file << text;
+        file.close();
+        return static_cast<bool>(file);
+    };
+    const auto wait_for = [&](ReloadResult expected) {
+        const auto deadline = GetTickCount64() + 5000;
+        do {
+            const auto result = reloader.take_update(GetTickCount64(), active);
+            if (result != ReloadResult::unchanged) {
+                return result == expected;
+            }
+            Sleep(1);
+        } while (GetTickCount64() < deadline);
+        return false;
+    };
+    if (!write("[lighting]\nmode=0\n") || !reloader.start(path)
+        || reloader.take_update(GetTickCount64(), active) != ReloadResult::updated) {
+        std::fputs("could not start change notifications\n", stderr);
+        return false;
+    }
+    HANDLE locked = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (locked == INVALID_HANDLE_VALUE) {
+        std::fputs("could not lock INI for reload test\n", stderr);
+        return false;
+    }
+    const auto idle_result = reloader.take_update(GetTickCount64(), active);
+    CloseHandle(locked);
+    if (idle_result != ReloadResult::unchanged) {
+        std::fputs("unchanged INI was accessed without a notification\n", stderr);
+        return false;
+    }
+    if (!write("[lighting]\nmode=1\nbrightness_cd=1234\n[reverse]\nenabled=1\n"
+               "[steering]\nenabled=1\non_percent=20\noff_percent=10\n")
+        || !wait_for(ReloadResult::updated)
+        || active.mode != light_intent::Mode::parking || active.brightness_cd != 1234
+        || !active.reverse_enabled || !active.steering.enabled || active.steering.on_percent != 20) {
+        std::fputs("notified INI update was not applied\n", stderr);
+        return false;
+    }
+    if (!write("[lighting]\nmode=bad\nbrightness_cd=999\n[reverse]\nenabled=0\n")
+        || !wait_for(ReloadResult::error) || active.mode != light_intent::Mode::parking
+        || active.brightness_cd != 1234 || !active.reverse_enabled) {
+        std::fputs("invalid update was applied\n", stderr);
+        return false;
+    }
+    if (!DeleteFileW(path.c_str()) || !wait_for(ReloadResult::error)
+        || active.brightness_cd != 1234) {
+        std::fputs("missing INI did not retain the active settings\n", stderr);
+        return false;
+    }
+    if (!write("[lighting]\nmode=0\nlogging=0\n[steering]\nenabled=0\n")
+        || !wait_for(ReloadResult::updated)
+        || active.mode != light_intent::Mode::headlights || active.logging || active.brightness_cd
+        || active.reverse_enabled || active.steering.enabled) {
+        std::fputs("corrected or recreated INI was not applied\n", stderr);
+        return false;
+    }
+    locked = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (locked == INVALID_HANDLE_VALUE) {
+        std::fputs("could not lock INI for reload test\n", stderr);
+        return false;
+    }
+    constexpr char locked_text[] = "[lighting]\nmode=1\nbrightness_cd=4321\n";
+    DWORD written = 0;
+    const bool saved = WriteFile(locked, locked_text, sizeof(locked_text) - 1, &written, nullptr)
+        && written == sizeof(locked_text) - 1 && FlushFileBuffers(locked);
+    const bool rejected = saved && wait_for(ReloadResult::error);
+    CloseHandle(locked);
+    if (!rejected || active.mode != light_intent::Mode::headlights
+        || !wait_for(ReloadResult::updated) || active.brightness_cd != 4321) {
+        std::fputs("read error did not retain settings or recover\n", stderr);
+        return false;
+    }
+    auto replacement = path;
+    replacement += L".new";
+    HANDLE replacement_file = CreateFileW(replacement.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (replacement_file == INVALID_HANDLE_VALUE) {
+        std::fputs("could not create replacement INI\n", stderr);
+        return false;
+    }
+    constexpr char replacement_text[] = "[lighting]\nmode=0\nbrightness_cd=7654\n";
+    written = 0;
+    const bool replacement_saved = WriteFile(replacement_file, replacement_text, sizeof(replacement_text) - 1,
+        &written, nullptr) && written == sizeof(replacement_text) - 1;
+    CloseHandle(replacement_file);
+    if (!replacement_saved) {
+        DeleteFileW(replacement.c_str());
+        std::fputs("could not write replacement INI\n", stderr);
+        return false;
+    }
+    if (!MoveFileExW(replacement.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)
+        || !wait_for(ReloadResult::updated) || active.brightness_cd != 7654) {
+        DeleteFileW(replacement.c_str());
+        std::fputs("replacement INI was not applied\n", stderr);
+        return false;
+    }
+    for (const auto* invalid : {
+             "[lighting]\nlogging=bad\n",
+             "[lighting]\nmode=__missing__\n",
+             "[lighting]\nmode=1e-9999\n",
+             "[lighting]\nfade_seconds=-1\n",
+             "[lighting]\nbrightness_cd=bad\n",
+             "[reverse]\nenabled=bad\n",
+             "[reverse]\nmode=bad\n",
+             "[steering]\nenabled=bad\n",
+             "[steering]\nmode=bad\n",
+             "[steering]\nmax_speed_kmh=-1\n",
+             "[steering]\non_percent=5\noff_percent=5\n",
+         }) {
+        if (!write(invalid) || !wait_for(ReloadResult::error) || active.brightness_cd != 7654) {
+            std::fputs("invalid field was applied during reload\n", stderr);
+            return false;
+        }
+    }
+    reloader.stop();
+    if (!write("[lighting]\nmode=0\n") || !reloader.start(path)
+        || reloader.take_update(GetTickCount64(), active) != ReloadResult::updated) {
+        std::fputs("could not restart change notifications\n", stderr);
+        return false;
+    }
+    auto unrelated = path;
+    unrelated += L".other";
+    HANDLE other = CreateFileW(unrelated.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (other == INVALID_HANDLE_VALUE) {
+        std::fputs("could not create unrelated file\n", stderr);
+        return false;
+    }
+    CloseHandle(other);
+    const bool removed = DeleteFileW(unrelated.c_str()) != FALSE;
+    Sleep(100);
+    if (!removed || reloader.take_update(GetTickCount64(), active) != ReloadResult::unchanged) {
+        std::fputs("unrelated directory changes triggered a reload\n", stderr);
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
@@ -229,7 +376,8 @@ int wmain(int argc, wchar_t** argv)
         && verify_reverse_mode(file_name, 0, "1", Mode::parking)
         && verify_reverse_mode(file_name, 1, "0", Mode::headlights)
         && verify_reverse_mode(file_name, 1, "2", Mode::parking, true)
-        && verify_reverse_mode(file_name, 0, "bad", Mode::headlights, true);
+        && verify_reverse_mode(file_name, 0, "bad", Mode::headlights, true)
+        && verify_reload(file_name);
     if (!DeleteFileW(file_name)) {
         std::fputs("could not clean up the temporary INI file\n", stderr);
         return EXIT_FAILURE;
