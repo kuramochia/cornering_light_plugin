@@ -68,7 +68,6 @@ SDK 自体は個別のライトをオン・オフしません。
 ## 対応 MOD について
 [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) に **コーナリングライト対応 MOD** を一緒に置いています。
 現時点では下記のトラック、バスのロケーターに、コーナリングライトに対応したパーツを用意しています。
-これらは ETS2 向けです。ATS では対応する車両用の MOD が別途必要です。
 
 + ETS2 で [Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) を利用する場合は、この MOD のロードオーダーを [Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) より上に設定してください。
 ```
