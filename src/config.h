@@ -2,8 +2,21 @@
 
 #include "light_intent.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string>
+#include <thread>
 
 namespace config {
 
@@ -33,5 +46,36 @@ struct Settings {
 
 Settings read_ini(const std::filesystem::path& path);
 const Settings& at_startup(const std::filesystem::path& path);
+
+enum class ReloadResult { unchanged, updated, error, watch_error };
+
+class Reloader {
+public:
+    Reloader() = default;
+    ~Reloader();
+    Reloader(const Reloader&) = delete;
+    Reloader& operator=(const Reloader&) = delete;
+
+    bool start(const std::filesystem::path& path);
+    void stop();
+    ReloadResult take_update(std::uint64_t now_ms, Settings& settings);
+
+private:
+    bool arm();
+    void watch();
+    void cancel_request();
+
+    std::filesystem::path path_;
+    std::wstring filename_;
+    HANDLE directory_ = INVALID_HANDLE_VALUE;
+    HANDLE stop_event_ = nullptr;
+    OVERLAPPED request_{};
+    alignas(DWORD) std::array<unsigned char, 8192> buffer_{};
+    std::thread worker_;
+    std::atomic<bool> changed_{false};
+    std::atomic<bool> watch_failed_{false};
+    std::uint64_t retry_after_ = 0;
+    bool retry_ = false;
+};
 
 } // namespace config
