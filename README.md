@@ -1,5 +1,5 @@
-# ETS2 コーナリングライトプラグイン
-Euro Truck Simulator 2 で、所定の条件を満たすとウィンカーを出した側、またはハンドルを切った側の路面を連続して照らすプラグインです。
+# ETS2 / ATS コーナリングライトプラグイン
+Euro Truck Simulator 2 / American Truck Simulator で、所定の条件を満たすとウィンカーを出した側、またはハンドルを切った側の路面を連続して照らすプラグインです。
 
 **利用には `cornering_light_plugin.dll` と [cornering_light_plugin.ini](cornering_light_plugin.ini)、コーナリングライト対応 MOD が必要です。** 
 DLL は点灯を制御し、MOD は左右の照射用ロケーターとライト定義を提供します。DLL を入れるだけでは、既存のトラックやアクセサリーにライトは追加されません。
@@ -13,29 +13,30 @@ DLL は点灯を制御し、MOD は左右の照射用ロケーターとライト
 
 ## 対応環境と導入
 
-ETS2 の Windows x64 のみ対応です。
+対応する ETS2 / ATS の Windows x64 ビルドのみ対象です。ATS での実際の点灯は未検証です。
 
 プラグインはゲーム実行ファイルの SHA-256、PE 情報、フック対象のバイト列を照合し、一致しないビルドではライトを制御しません。
 ゲームのバージョン表記が同じでも、実行ファイルが異なる場合は対象外です。
 
 対応ゲームビルドは次のとおりです。
 
-| 対応バージョン |
-|---|
-| 1.62.4.2 |
+| ゲーム | 対応バージョン |
+|---|---|
+| ETS2 | 1.62.4.2 |
+| ATS | 1.62.3.2 |
 
-1. ETS2 を終了します。別の DLL として入れた旧版が残っている場合は、プラグインフォルダーの外へ移します。
+1. ゲームを終了します。別の DLL として入れた旧版が残っている場合は、プラグインフォルダーの外へ移します。
 2. [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) から最新の `cornering_light_plugin.dll` と [cornering_light_plugin.ini](cornering_light_plugin.ini) を 
-   ETS2 のインストール先の `bin\win_x64\plugins` に置きます。INI の設定を変更している場合、上書きする際は注意してください。
+   ゲームのインストール先の `bin\win_x64\plugins` に置きます。INI の設定を変更している場合、上書きする際は注意してください。
 3. 同じく [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) にある **コーナリングライト対応 MOD** をダウンロードし、MOD フォルダにコピーします。
-4. ETS2 を起動し、コーナリングライト対応 MOD を MOD マネージャーで有効にして、そのアクセサリーをトラックに装着します。
+4. ゲームを起動し、コーナリングライト対応 MOD を MOD マネージャーで有効にして、そのアクセサリーをトラックに装着します。
    同じアクセサリー定義を上書きする別の MOD との併用は避けてください。
 5. 暗所で停車し、車両の電源と連動させるライトをオンにして、左右のウィンカーを操作します。
    橙色のウィンカーが消える位相でも照射が続き、ウィンカーを解除するかハザードを入れると消灯します。
    `fade_seconds` を設定した場合は、指定時間をかけて減光します。
    ただし後退時の両側点灯を有効にして後退灯と指定の車両ライトが点灯中は、ハザード中も両側が点灯します。
 
-取り外す場合はアクセサリーを外して MOD を無効にし、ETS2 を終了してから DLL を取り除きます。
+取り外す場合はアクセサリーを外して MOD を無効にし、ゲームを終了してから DLL を取り除きます。
 ゲーム実行中に DLL を交換・削除しないでください。
 
 ## 点灯条件と Telemetry SDK
@@ -68,23 +69,25 @@ SDK 自体は個別のライトをオン・オフしません。
 [Releases](https://github.com/kuramochia/cornering_light_plugin/releases) に **コーナリングライト対応 MOD** を一緒に置いています。
 現時点では下記のトラック、バスのロケーターに、コーナリングライトに対応したパーツを用意しています。
 
-+ v1.2 以降は、[Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) の hl_guard 用アクセサリについて、上書きでコーナリングライトが点灯するように実装しています。
-+ この MOD のロードオーダーを [Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) より上に設定してください。
++ ETS2 で [Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) を利用する場合は、この MOD のロードオーダーを [Scania Custom Chrome Parts](https://steamcommunity.com/sharedfiles/filedetails/?id=3469041835) より上に設定してください。
 ```
-対象車種：
-トラック(hl_guard)
-    ・Scania 2016 S/R
-    ・Scania R/Streamline
-    ・Volvo FH3 ~ FH6
-    ・Mercedes MP3,MP4
-    ・DAF XF/XF Euro6/XF 2021/XG/XG+/XD
-    ・Iveco Stralis/Hi-Way/S-Way
-    ・MAN TGX/TGX Euro6/TGX 2020
-    ・Renault Magnum/Premium/T
-バス
-    ・MAN Lion's Coach  : f_light
-    ・Scania Touring    : f_light
-    ・Volvo 9700 DD     : f_light
+ETS2 対象車種：
+    トラック(hl_guard)
+        ・Scania 2016 S/R
+        ・Scania R/Streamline
+        ・Volvo FH3 ~ FH6
+        ・Mercedes MP3,MP4
+        ・DAF XF/XF Euro6/XF 2021/XG/XG+/XD
+        ・Iveco Stralis/Hi-Way/S-Way
+        ・MAN TGX/TGX Euro6/TGX 2020
+        ・Renault Magnum/Premium/T
+    バス
+        ・MAN Lion's Coach  : f_light
+        ・Scania Touring    : f_light
+        ・Volvo 9700 DD     : f_light
+
+ATS 対応車種：
+    トラック(flag_f_l, flag_f_r)
 ```
 
 また、独自に対応 MOD を作ることができます。詳細は、[対応 MOD の作り方](#対応-mod-の作り方)を参照してください。
@@ -153,7 +156,7 @@ INI は起動時に読み込み、ゲーム実行中もファイルの変更通�
 
 起動時に不正な値がある場合は、これまでどおりエラーを記録して設定ごとの初期値を使います。後退・舵角のテレメトリを登録できなかった場合、その機能を実行中に有効化する設定は適用されず、エラーを記録します。減光中に `fade_seconds` を変更すると、経過済み時間に新しい設定値を適用します。
 
-`logging` は ETS2 本体や他のプラグインのログには影響しません。
+`logging` はゲーム本体や他のプラグインのログには影響しません。
 プラグインのログは `game.log.txt` の `[cornering-light]` で検索できます。
 `player vehicle cornering light control active` は制御開始、`state=` は SDK の入力と点灯要求、
 `lamp decision` の `effective` はゲームに返した点灯判定です。
@@ -183,7 +186,7 @@ ctest --test-dir build -C Release --output-on-failure
 フレアと車両の内部オフセット、およびライト種別マスクをビルド単位で登録します。
 起動時にゲーム ID と SHA-256 で選択し、PE 情報と両方の命令列も一致した場合だけフックします。
 これらの値は公開 SDK の ABI ではないため、追加する各ビルドで個別に調査・検証してください。
-プロファイルを追加できることは、未登録の ETS2 バージョンや ATS の動作を保証するものではありません。
+プロファイルを追加できることは、未登録の ETS2 / ATS ビルドの動作を保証するものではありません。
 
 `build\Release` に `cornering_light_plugin.dll` と `cornering_light_plugin.ini` が生成されます。
 MOD はこのビルドでは生成されません。別途作成または入手し、DLL と併せて導入します。

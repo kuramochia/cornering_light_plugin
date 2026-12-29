@@ -110,6 +110,13 @@ int main(int argc, char** argv)
     unknown_hash[1] ^= 1;
     require(!game_builds::find(candidates, "eut2", unknown_hash), "unknown hash accepted");
     require(!game_builds::find(game_builds::profiles, "ats", supported.sha256), "unregistered ATS build accepted");
+    const auto& ats = game_builds::profiles[1];
+    require(game_builds::find(game_builds::profiles, "ats", ats.sha256) == &ats,
+        "registered ATS build not selected");
+    require(!game_builds::find(game_builds::profiles, "eut2", ats.sha256), "ATS build accepted as ETS2");
+    auto unknown_ats_hash = ats.sha256;
+    unknown_ats_hash[1] ^= 1;
+    require(!game_builds::find(game_builds::profiles, "ats", unknown_ats_hash), "unknown ATS build accepted");
     constexpr game_builds::Digest removed_build{
         0x05, 0x5e, 0xc5, 0x34, 0x3d, 0x53, 0xbd, 0x42,
         0x7d, 0xe5, 0x4b, 0x06, 0xec, 0xa7, 0x49, 0x37,
